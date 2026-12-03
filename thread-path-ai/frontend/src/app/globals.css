@@ -1,0 +1,74 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+  --color-bg: #faf9f7;
+  --color-panel: #ffffff;
+  --color-border: #e7e5e4;
+  --color-primary: #c2410c;
+  --color-emerald: #059669;
+  --color-cobalt: #2563eb;
+  --color-rose: #dc2626;
+}
+
+body {
+  background-color: var(--color-bg);
+  color: #0f172a;
+  font-family: var(--font-jakarta), system-ui, sans-serif;
+}
+
+.bg-tech-grid {
+  background-image:
+    linear-gradient(to right, rgba(15, 23, 42, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(15, 23, 42, 0.045) 1px, transparent 1px);
+  background-size: 36px 36px;
+}
+
+@keyframes threadFlow {
+  from {
+    stroke-dashoffset: 32;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.animate-thread-flow {
+  stroke-dasharray: 10 6;
+  animation: threadFlow 1.1s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-thread-flow {
+    animation: none;
+  }
+}
+
+@media print {
+  aside,
+  header,
+  nav,
+  button {
+    display: none !important;
+  }
+  body {
+    background: #ffffff !important;
+  }
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #faf9f7;
+}
+::-webkit-scrollbar-thumb {
+  background: #d6d3d1;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #a8a29e;
+}
