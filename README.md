@@ -13,3 +13,13 @@ Repository containing university software engineering & AI systems projects.
 - **Frontend:** Next.js 15 App Router + Tailwind CSS + Interactive Factory Digital Twin (Desktop, Tablet & Mobile Responsive).
 
 See [thread-path-ai/README.md](./thread-path-ai/README.md) for setup and demo instructions.
+
+### 2. [2fa-security-system](./2fa-security-system) — InfoSecLab 2FA (Two-Factor Authentication Security System)
+**Two-Factor Authentication (2FA) Security System** — Information Security Lab Project.
+
+- **Factor 1 (Password Security):** Salted `bcrypt` hashing (cost 12) with constant-time dummy verification and persistent rate limiting.
+- **Factor 2 (TOTP — RFC 6238):** 160-bit per-user Base32 secret, QR code enrollment (`qrcode`), 6-digit 30-second codes (`otpauth`), and replay protection.
+- **Session Isolation:** Two-stage signed HTTP-only HS256 JWT cookies enforcing both factors before `/dashboard` access.
+- **Database & Frontend:** Neon Serverless PostgreSQL (`@neondatabase/serverless`) with local SQLite fallback + Next.js 16 App Router & Tailwind CSS v4.
+
+See [2fa-security-system/README.md](./2fa-security-system/README.md) for setup and deployment instructions.

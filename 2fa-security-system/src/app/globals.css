@@ -1,0 +1,47 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
+  --font-serif: var(--font-instrument), Georgia, serif;
+  --font-mono: var(--font-jetbrains), ui-monospace, monospace;
+}
+
+html,
+body {
+  background-color: #070709;
+  color: #fafafa;
+}
+
+.dot-surface {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.065) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+@keyframes scanSweep {
+  0%,
+  100% {
+    transform: translateY(6px);
+    opacity: 0.35;
+  }
+  50% {
+    transform: translateY(84px);
+    opacity: 0.95;
+  }
+}
+
+@keyframes radarSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-scan-sweep {
+  animation: scanSweep 2.8s ease-in-out infinite;
+}
+
+.animate-radar-spin {
+  animation: radarSpin 7s linear infinite;
+}
