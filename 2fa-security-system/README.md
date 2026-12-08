@@ -5,7 +5,7 @@ A full-stack Next.js Two-Factor Authentication (2FA) prototype built for the **I
 - **Factor 1 (Password)**: Salted `bcrypt` password hashing (12 rounds), timing-safe dummy hash verification for unknown usernames, and sliding-window rate limiting.
 - **Factor 2 (TOTP — RFC 6238)**: 160-bit per-user Base32 secret, QR code enrollment (`qrcode`), 6-digit 30-second codes (`otpauth`) compatible with **Google Authenticator** and **Microsoft Authenticator**, and replay-attack protection (`last_totp_step`).
 - **Two-Stage Session Isolation**: Separate signed HTTP-only HS256 JWT cookies (`infosec_setup_2fa`, `infosec_pending_2fa`, `infosec_session`) ensure protected routes (`/dashboard`, `/api/auth/session`) cannot be accessed without completing both factors.
-- **Storage & Audit Trail**: Supports **Neon Serverless PostgreSQL** (`@neondatabase/serverless`) when `DATABASE_URL` is configured in `.env`, with automatic local **SQLite** fallback (`data/auth.db`) when `DATABASE_URL` is empty.
+- **Storage & Audit Trail**: **Neon Serverless PostgreSQL** (`@neondatabase/serverless`) with parameterized queries, persistent rate limiting, and authentication audit logs.
 
 ## Getting Started
 
@@ -15,7 +15,7 @@ A full-stack Next.js Two-Factor Authentication (2FA) prototype built for the **I
    ```
 
 2. **Environment variables (`.env`)**:
-   - `DATABASE_URL` — Paste your Neon PostgreSQL connection string here for cloud/Vercel use (leave empty locally to use SQLite).
+   - `DATABASE_URL` — Your Neon PostgreSQL connection string (`?sslmode=require`).
    - `AUTH_SESSION_SECRET` — Random 32+ character secret used to sign HTTP-only cookies.
 
 ## Deploying to Vercel with Neon DB

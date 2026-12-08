@@ -1,7 +1,7 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  serverExternalPackages: ["node:sqlite", "bcryptjs", "qrcode"],
+  serverExternalPackages: ["bcryptjs", "qrcode"],
   turbopack: {
     rules: {
       "*.css": {

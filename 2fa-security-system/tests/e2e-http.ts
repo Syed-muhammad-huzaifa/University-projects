@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { loadEnvConfig } from "@next/env";
 import { SignJWT } from "jose";
 import * as OTPAuth from "otpauth";
+import { deleteTestUserArtifacts } from "../src/lib/db";
+import { clearRateLimit } from "../src/lib/rate-limit";
 
 loadEnvConfig(process.cwd());
 
@@ -60,15 +60,11 @@ async function waitForServer(url: string, timeoutMs = 20_000): Promise<void> {
 async function run() {
   const port = 3055;
   const baseUrl = `http://127.0.0.1:${port}`;
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "2fa-e2e-"));
-  const dbPath = path.join(tempDir, "e2e-auth.db");
+  const testUsername = `e2e_demo_${Date.now()}`;
 
   const nextBin = path.join(process.cwd(), "node_modules", "next", "dist", "bin", "next");
   const server = spawn(process.execPath, [nextBin, "start", "-p", String(port), "-H", "127.0.0.1"], {
-    env: {
-      ...process.env,
-      DATABASE_PATH: dbPath,
-    },
+    env: process.env,
     stdio: ["ignore", "pipe", "pipe"],
   });
 
@@ -98,7 +94,7 @@ async function run() {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        username: "shuja_demo",
+        username: testUsername,
         password: "MySecureLabPassword99",
       }),
     });
@@ -132,7 +128,7 @@ async function run() {
     // 5. Confirm setup with live generated RFC 6238 code
     const totp = new OTPAuth.TOTP({
       issuer: "InfoSecLab 2FA",
-      label: "shuja_demo",
+      label: testUsername,
       algorithm: "SHA1",
       digits: 6,
       period: 30,
@@ -155,7 +151,7 @@ async function run() {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        username: "shuja_demo",
+        username: testUsername,
         password: "WrongPassword!",
       }),
     });
@@ -166,7 +162,7 @@ async function run() {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        username: "shuja_demo",
+        username: testUsername,
         password: "MySecureLabPassword99",
       }),
     });
@@ -214,7 +210,7 @@ async function run() {
     });
     assert.equal(dashAuthed.status, 200);
     const dashHtml = await dashAuthed.text();
-    assert.ok(dashHtml.includes("shuja_demo"));
+    assert.ok(dashHtml.includes(testUsername));
     assert.ok(dashHtml.includes("$2b$12$"));
 
     const sessionRes = await fetch(`${baseUrl}/api/auth/session`, {
@@ -225,7 +221,7 @@ async function run() {
       user: { username: string; passwordHash: string; totpVerified: boolean };
       logs: Array<{ event_type: string }>;
     };
-    assert.equal(sessionData.user.username, "shuja_demo");
+    assert.equal(sessionData.user.username, testUsername);
     assert.ok(sessionData.user.passwordHash.startsWith("$2b$12$"));
     assert.equal(sessionData.user.totpVerified, true);
     assert.ok(sessionData.logs.some((l) => l.event_type === "LOGIN_STEP2_SUCCESS"));
@@ -235,7 +231,7 @@ async function run() {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        username: "shuja_demo",
+        username: testUsername,
         password: "MySecureLabPassword99",
       }),
     });
@@ -268,7 +264,7 @@ async function run() {
     });
     assert.equal(afterLogout.status, 401);
 
-    // 12. Orphan session cookie (user missing from current DB) must NOT cause redirect loops
+    // 12. Orphan session cookie (user missing from Neon DB) must NOT cause redirect loops
     const secret = process.env.AUTH_SESSION_SECRET;
     assert.ok(secret && secret.length >= 32);
     const orphanJwt = await new SignJWT({
@@ -301,11 +297,13 @@ async function run() {
     assert.ok(orphanDashboard.status >= 300 && orphanDashboard.status < 400);
     assert.ok(orphanDashboard.headers.get("location")?.includes("/login"));
 
-    console.log("ALL 12 END-TO-END HTTP & COOKIE SECURITY CHECKS PASSED!");
+    console.log("ALL 12 END-TO-END HTTP & COOKIE SECURITY CHECKS PASSED (NEON POSTGRES)!");
   } finally {
     server.kill();
     await new Promise((r) => setTimeout(r, 400));
-    fs.rmSync(tempDir, { recursive: true, force: true });
+    await deleteTestUserArtifacts(testUsername).catch(() => {});
+    await clearRateLimit(`login:127.0.0.1:${testUsername}`).catch(() => {});
+    await clearRateLimit("register:127.0.0.1").catch(() => {});
     if (stderr.trim()) {
       console.error("Server stderr:", stderr);
     }

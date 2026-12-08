@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { after, before, describe, it } from "node:test";
+import { loadEnvConfig } from "@next/env";
 import { SignJWT } from "jose";
 import {
   createTotpInstance,
@@ -14,40 +12,37 @@ import {
 } from "../src/lib/auth-crypto";
 import {
   createUser,
+  deleteTestUserArtifacts,
   findUserById,
   findUserByUsername,
   getRecentAuthLogs,
   logAuthEvent,
   markTotpVerified,
   recordTotpLogin,
-  resetDbForTests,
 } from "../src/lib/db";
 import {
   checkRateLimit,
   clearRateLimit,
   recordFailedAttempt,
-  resetAllRateLimitsForTests,
 } from "../src/lib/rate-limit";
 import { verifyStageToken } from "../src/lib/session";
 
-const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "2fa-sec-test-"));
-const testDbPath = path.join(tempDir, "test-auth.db");
+loadEnvConfig(process.cwd());
+
+const TEST_USER = `unit_test_${Date.now()}`;
+const TEST_RATE_KEY = `unit:rate:${Date.now()}`;
 
 before(async () => {
-  delete process.env.DATABASE_URL;
-  process.env.DATABASE_PATH = testDbPath;
-  process.env.AUTH_SESSION_SECRET =
-    "test-session-secret-with-at-least-thirty-two-characters-1234";
-  resetDbForTests();
-  await resetAllRateLimitsForTests();
+  await deleteTestUserArtifacts(TEST_USER);
+  await clearRateLimit(TEST_RATE_KEY);
 });
 
-after(() => {
-  resetDbForTests();
-  fs.rmSync(tempDir, { recursive: true, force: true });
+after(async () => {
+  await deleteTestUserArtifacts(TEST_USER);
+  await clearRateLimit(TEST_RATE_KEY);
 });
 
-describe("Two-Factor Authentication Security System", () => {
+describe("Two-Factor Authentication Security System (Neon PostgreSQL)", () => {
   it("Test Case 1 & 6: registers user with salted bcrypt hash (never plaintext)", async () => {
     const plain = "StrongLabPass!2026";
     const hashA = await hashPassword(plain);
@@ -61,12 +56,12 @@ describe("Two-Factor Authentication Security System", () => {
     assert.ok(secret.length >= 26, "160-bit Base32 TOTP secret should be generated");
 
     const user = await createUser({
-      username: "aseem_test",
+      username: TEST_USER,
       passwordHash: hashA,
       totpSecret: secret,
     });
 
-    const loaded = await findUserByUsername("ASEEM_TEST");
+    const loaded = await findUserByUsername(TEST_USER.toUpperCase());
     assert.ok(loaded, "Case-insensitive username lookup should find user");
     assert.equal(loaded.id, user.id);
     assert.equal(loaded.password_hash, hashA);
@@ -74,7 +69,7 @@ describe("Two-Factor Authentication Security System", () => {
   });
 
   it("Test Case 3: rejects wrong password and supports dummy-hash check for unknown user", async () => {
-    const user = await findUserByUsername("aseem_test");
+    const user = await findUserByUsername(TEST_USER);
     assert.ok(user);
 
     const wrong = await verifyPassword("WrongPassword123", user.password_hash);
@@ -88,14 +83,13 @@ describe("Two-Factor Authentication Security System", () => {
   });
 
   it("generates QR data URL and validates RFC 6238 TOTP codes across setup & login", async () => {
-    const user = await findUserByUsername("aseem_test");
+    const user = await findUserByUsername(TEST_USER);
     assert.ok(user);
 
     const assets = await generateTotpSetupAssets(user.username, user.totp_secret);
     assert.ok(assets.otpauthUri.startsWith("otpauth://totp/"));
     assert.ok(assets.qrDataUrl.startsWith("data:image/png;base64,"));
 
-    // Test Case 4: wrong / malformed codes fail
     assert.equal(
       verifyTotpToken(user.username, user.totp_secret, "000000", 1_700_000_000_000).valid,
       false
@@ -105,7 +99,6 @@ describe("Two-Factor Authentication Security System", () => {
       false
     );
 
-    // Generate valid TOTP at fixed timestamp and verify
     const fixedNow = 1_700_000_000_000;
     const totp = createTotpInstance(user.username, user.totp_secret);
     const validCode = totp.generate({ timestamp: fixedNow });
@@ -119,12 +112,10 @@ describe("Two-Factor Authentication Security System", () => {
     assert.equal(verified.valid, true);
     assert.ok(verified.timeStep !== null);
 
-    // Activate 2FA
     await markTotpVerified(user.id);
     const updated = await findUserById(user.id);
     assert.equal(updated?.totp_verified, 1);
 
-    // First login in the next 30s window succeeds and records last_totp_step for replay protection
     const nextWindowNow = fixedNow + 30_000;
     const nextCode = totp.generate({ timestamp: nextWindowNow });
     const nextVerified = verifyTotpToken(
@@ -155,7 +146,6 @@ describe("Two-Factor Authentication Security System", () => {
     assert.equal(logs.length, 1);
     assert.equal(logs[0]?.event_type, "LOGIN_STEP2_SUCCESS");
 
-    // Expired code (> 120s old, outside window: 3) fails
     const expiredCheck = verifyTotpToken(
       user.username,
       user.totp_secret,
@@ -171,7 +161,7 @@ describe("Two-Factor Authentication Security System", () => {
     const pendingToken = await new SignJWT({
       stage: "pending_2fa",
       userId: 1,
-      username: "aseem_test",
+      username: TEST_USER,
     })
       .setProtectedHeader({ alg: "HS256" })
       .setJti("jti-1")
@@ -188,17 +178,16 @@ describe("Two-Factor Authentication Security System", () => {
     assert.equal(await verifyStageToken(pendingToken, "setup_2fa"), null);
   });
 
-  it("enforces sliding-window rate limiting on repeated failed attempts", async () => {
-    const key = "login:127.0.0.1:aseem_test";
+  it("enforces sliding-window rate limiting in Neon PostgreSQL", async () => {
     for (let i = 0; i < 5; i++) {
-      assert.equal((await checkRateLimit(key, 5)).allowed, true);
-      await recordFailedAttempt(key, 60_000);
+      assert.equal((await checkRateLimit(TEST_RATE_KEY, 5)).allowed, true);
+      await recordFailedAttempt(TEST_RATE_KEY, 60_000);
     }
-    const blocked = await checkRateLimit(key, 5);
+    const blocked = await checkRateLimit(TEST_RATE_KEY, 5);
     assert.equal(blocked.allowed, false);
     assert.ok(blocked.retryAfterSeconds > 0);
 
-    await clearRateLimit(key);
-    assert.equal((await checkRateLimit(key, 5)).allowed, true);
+    await clearRateLimit(TEST_RATE_KEY);
+    assert.equal((await checkRateLimit(TEST_RATE_KEY, 5)).allowed, true);
   });
 });

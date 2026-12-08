@@ -1,5 +1,4 @@
 import {
-  clearAllRateLimitRecordsForTests,
   deleteRateLimitRecord,
   getRateLimitRecord,
   incrementRateLimitRecord,
@@ -55,8 +54,4 @@ export async function recordFailedAttempt(
 
 export async function clearRateLimit(key: string): Promise<void> {
   await deleteRateLimitRecord(key);
-}
-
-export async function resetAllRateLimitsForTests(): Promise<void> {
-  await clearAllRateLimitRecordsForTests();
 }
