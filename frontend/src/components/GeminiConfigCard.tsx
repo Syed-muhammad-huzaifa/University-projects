@@ -186,8 +186,8 @@ export function GeminiConfigCard({
                 onChange={(e) => setApiKey(e.target.value)}
                 placeholder={
                   agentStatus?.gemini_configured
-                    ? `Saved ${agentStatus.masked_key} · Paste new key`
-                    : "Paste Google AI Studio key (AIza...)"
+                    ? `Key ${agentStatus.masked_key} · Paste new`
+                    : "Paste Gemini key (AIza...)"
                 }
                 className={`w-full rounded-lg border px-3 py-2 pr-9 font-mono text-xs focus:outline-none ${
                   isDark
