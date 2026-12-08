@@ -46,8 +46,8 @@ A full-stack Next.js Two-Factor Authentication (2FA) prototype built for the **I
 
 ## Authentication Flow
 
-1. **Register (`/register`)**: Create an account (username + password >= 8 chars). Password is salted and hashed with `bcrypt` before saving to SQLite.
+1. **Register (`/register`)**: Create an account (username + password >= 8 chars). Password is salted and hashed with `bcrypt` before saving to Neon PostgreSQL.
 2. **2FA Setup (`/setup-2fa`)**: Scan the QR code (or copy the manual Base32 key) into Google Authenticator or Microsoft Authenticator, then verify a 6-digit code to activate 2FA.
 3. **Sign In Step 1 (`/login`)**: Enter username and password. On success, a short-lived `pending_2fa` cookie is issued.
 4. **Sign In Step 2 (`/verify-2fa`)**: Enter the current 6-digit TOTP code. On success, a full `infosec_session` cookie is issued.
-5. **Protected Dashboard (`/dashboard`)**: Displays session status, authentication audit log, and a safe SQLite inspector proving passwords are stored only as bcrypt hashes.
+5. **Protected Dashboard (`/dashboard`)**: Displays session status, authentication audit log, and a Stored User Record inspector proving passwords are stored only as bcrypt hashes.
