@@ -19,6 +19,11 @@
 **/.next/
 **/out/
 
+# C++ Build Artifacts & Local Runtime Data
+**/cpp-engine/bin/
+**/*.exe
+foodloop-dsa/data/users.json
+
 # OS
 .DS_Store
 Thumbs.db

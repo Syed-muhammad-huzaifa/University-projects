@@ -23,3 +23,12 @@ See [thread-path-ai/README.md](./thread-path-ai/README.md) for setup and demo in
 - **Database & Frontend:** Neon Serverless PostgreSQL (`@neondatabase/serverless`) + Next.js 16 App Router & Tailwind CSS v4.
 
 See [2fa-security-system/README.md](./2fa-security-system/README.md) for setup and deployment instructions.
+
+### 3. [foodloop-dsa](./foodloop-dsa) — FoodLoop (Intelligent Food Rescue & Dynamic Redistribution System)
+**Surplus Food Recovery Marketplace & Redistribution Platform** — Data Structures & Algorithms (DSA) Project.
+
+- **Manual C++ DSA Core (`cpp-engine/`):** `DynamicArray`, array-backed `MinHeap`, `SinglyLinkedList`, circular `Queue`, Linear/Binary Search, Merge/Insertion Sort, and multi-factor urgency scoring (`0.50E + 0.20Q + 0.20D + 0.10F`) with zero STL containers.
+- **Dual C++ Entrypoints:** Interactive Console CLI (`foodloop_cli`) and JSON CLI Bridge (`foodloop_bridge`) + 8 automated C++ unit & E2E test suites.
+- **Full-Stack Web App (`web/`):** Next.js 16 App Router + Tailwind CSS v4 featuring an editorial Landing Page, `scrypt` + HMAC session Authentication, Role-Based Portals (Shopper, Restaurant Partner, Welfare NGO), and optional PostgreSQL sync.
+
+See [foodloop-dsa/README.md](./foodloop-dsa/README.md) for setup and build instructions.
