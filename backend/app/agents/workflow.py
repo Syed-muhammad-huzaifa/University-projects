@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
 import os
 import re
@@ -42,9 +44,44 @@ from app.schemas.api import (
     PlantDiagnosticsOut,
     SearchResultOut,
 )
-from app.services.routing_service import compare_and_persist, recover_and_persist
+from app.services.routing_service import (
+    MANUAL_REROUTE_BASELINE_HRS,
+    SLA_PENALTY_USD_PER_HR,
+    compare_and_persist,
+    recover_and_persist,
+)
 
 logger = logging.getLogger(__name__)
+
+AGENT_TIMEOUT_SECS = 40.0
+AGENT_MAX_TURNS = 6
+
+
+def _classify_llm_failure(exc: BaseException) -> str:
+    """Turn an SDK/network failure into a short, supervisor-readable reason."""
+    if isinstance(exc, (asyncio.TimeoutError, TimeoutError)):
+        return f"The AI model took longer than {AGENT_TIMEOUT_SECS:.0f}s to respond"
+    raw = str(exc)
+    low = raw.lower()
+    if "401" in raw or "403" in raw or "api key" in low or "permission" in low:
+        return "Gemini rejected the API key (invalid or unauthorized)"
+    if "429" in raw or "quota" in low or "resource_exhausted" in low or "rate" in low:
+        return "Gemini quota / rate limit reached"
+    if "404" in raw or "not found" in low:
+        return "The selected Gemini model is unavailable for this key"
+    if "max turns" in low or "maxturns" in low:
+        return "The agent exceeded its tool-call budget"
+    if "timed out" in low or "timeout" in low or "connect" in low:
+        return "Could not reach the Gemini API (network issue)"
+    return f"The AI model call failed ({type(exc).__name__})"
+
+
+async def _run_agent(agent: Any, user_input: str, ctx: AgentContext) -> Any:
+    """Run one agent with a hard wall-clock budget and a bounded tool loop."""
+    return await asyncio.wait_for(
+        Runner.run(agent, user_input, context=ctx, max_turns=AGENT_MAX_TURNS),
+        timeout=AGENT_TIMEOUT_SECS,
+    )
 
 GEMINI_OPENAI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 GROQ_OPENAI_BASE_URL = "https://api.groq.com/openai/v1"
@@ -269,23 +306,25 @@ async def run_plan_workflow(
     mode: OptimizationMode = "balanced",
 ) -> AgentWorkflowOut:
     model, model_label = resolve_agent_model()
+    fallback_reason: str | None = None
+    ctx = AgentContext(
+        db=db,
+        quantity_meters=quantity_meters,
+        deadline_hours=deadline_hours,
+        mode=mode,
+        fabric_type=fabric_type,
+        natural_prompt=prompt,
+    )
+
     if model is not None:
         try:
             planner_agent, _, explainer_agent = _build_agents(model)
-            ctx = AgentContext(
-                db=db,
-                quantity_meters=quantity_meters,
-                deadline_hours=deadline_hours,
-                mode=mode,
-                fabric_type=fabric_type,
-                natural_prompt=prompt,
-            )
             planner_input = (
                 f"Supervisor order request: {prompt}\n"
                 f"Parameters: fabric_type={fabric_type}, quantity_meters={quantity_meters}, "
                 f"deadline_hours={deadline_hours}, mode={mode}."
             )
-            planner_res = await Runner.run(planner_agent, planner_input, context=ctx)
+            planner_res = await _run_agent(planner_agent, planner_input, ctx)
             compare_out = ctx.latest_compare or compare_and_persist(
                 db,
                 fabric_type=fabric_type,
@@ -294,10 +333,11 @@ async def run_plan_workflow(
                 mode=mode,
                 natural_prompt=prompt,
             )
-            explainer_res = await Runner.run(
+            ctx.latest_compare = compare_out
+            explainer_res = await _run_agent(
                 explainer_agent,
                 f"Planner findings:\n{planner_res.final_output}\n\nExact comparison JSON:\n{compare_out.model_dump_json()}",
-                context=ctx,
+                ctx,
             )
             brief = str(explainer_res.final_output)
             run_row = db.get(RouteRun, compare_out.run_id)
@@ -317,9 +357,11 @@ async def run_plan_workflow(
                 tool_calls_used=ctx.tool_calls_used or ["inspect_factory_status", "compare_routing_algorithms"],
             )
         except Exception as exc:  # noqa: BLE001
-            logger.warning("Gemini Planner workflow failed; using deterministic fallback: %s", exc)
+            fallback_reason = _classify_llm_failure(exc)
+            logger.warning("Planner workflow fell back to deterministic: %s (%s)", fallback_reason, exc)
 
-    compare_out = compare_and_persist(
+    # Reuse the run the planner tool already persisted, if any — never write it twice.
+    compare_out = ctx.latest_compare or compare_and_persist(
         db,
         fabric_type=fabric_type,
         quantity_meters=quantity_meters,
@@ -348,7 +390,8 @@ async def run_plan_workflow(
         total_cost_usd=astar.total_cost_usd,
         comparison_results=compare_out.results,
         supervisor_brief=brief,
-        tool_calls_used=["inspect_factory_status", "compare_routing_algorithms"],
+        tool_calls_used=ctx.tool_calls_used or ["inspect_factory_status", "compare_routing_algorithms"],
+        fallback_reason=fallback_reason,
     )
 
 
@@ -357,41 +400,54 @@ async def run_recovery_workflow(
     *,
     prompt: str,
     failed_machine_id: str,
+    fabric_type: str = "Cotton",
     quantity_meters: float = 5000.0,
     deadline_hours: float = 72.0,
     mode: OptimizationMode = "balanced",
+    peak_tariff: bool = False,
     previous_path: list[str] | None = None,
 ) -> AgentWorkflowOut:
     machine_id = failed_machine_id.upper()
     model, model_label = resolve_agent_model()
+    fallback_reason: str | None = None
+    ctx = AgentContext(
+        db=db,
+        quantity_meters=quantity_meters,
+        deadline_hours=deadline_hours,
+        mode=mode,
+        fabric_type=fabric_type,
+        natural_prompt=prompt,
+        peak_tariff=peak_tariff,
+        previous_path=previous_path,
+    )
+
+    def _recover() -> Any:
+        return recover_and_persist(
+            db,
+            failed_machine_id=machine_id,
+            fabric_type=fabric_type,
+            quantity_meters=quantity_meters,
+            deadline_hours=deadline_hours,
+            mode=mode,
+            peak_tariff=peak_tariff,
+            previous_path=previous_path,
+        )
+
     if model is not None:
         try:
             _, recovery_agent, explainer_agent = _build_agents(model)
-            ctx = AgentContext(
-                db=db,
-                quantity_meters=quantity_meters,
-                deadline_hours=deadline_hours,
-                mode=mode,
-                natural_prompt=prompt,
-            )
             recovery_input = (
                 f"Breakdown alert: {prompt}\n"
                 f"Parameters: failed_machine_id={machine_id}, quantity_meters={quantity_meters}, "
                 f"deadline_hours={deadline_hours}, mode={mode}."
             )
-            rec_res = await Runner.run(recovery_agent, recovery_input, context=ctx)
-            rec_out = ctx.latest_recovery or recover_and_persist(
-                db,
-                failed_machine_id=machine_id,
-                quantity_meters=quantity_meters,
-                deadline_hours=deadline_hours,
-                mode=mode,
-                previous_path=previous_path,
-            )
-            explainer_res = await Runner.run(
+            rec_res = await _run_agent(recovery_agent, recovery_input, ctx)
+            rec_out = ctx.latest_recovery or _recover()
+            ctx.latest_recovery = rec_out
+            explainer_res = await _run_agent(
                 explainer_agent,
                 f"Recovery findings:\n{rec_res.final_output}\n\nExact recovery JSON:\n{rec_out.model_dump_json()}",
-                context=ctx,
+                ctx,
             )
             brief = str(explainer_res.final_output)
             run_row = db.get(RouteRun, rec_out.run_id)
@@ -409,18 +465,15 @@ async def run_recovery_workflow(
                 comparison_results=[res],
                 supervisor_brief=brief,
                 tool_calls_used=ctx.tool_calls_used or ["trigger_breakdown_recovery"],
+                recovery=rec_out,
             )
         except Exception as exc:  # noqa: BLE001
-            logger.warning("Gemini Recovery workflow failed; using deterministic fallback: %s", exc)
+            fallback_reason = _classify_llm_failure(exc)
+            logger.warning("Recovery workflow fell back to deterministic: %s (%s)", fallback_reason, exc)
 
-    rec_out = recover_and_persist(
-        db,
-        failed_machine_id=machine_id,
-        quantity_meters=quantity_meters,
-        deadline_hours=deadline_hours,
-        mode=mode,
-        previous_path=previous_path,
-    )
+    # If the recovery tool already marked the machine DOWN and persisted the run, reuse it:
+    # recomputing now would double-log the incident and lose the real "before" baseline.
+    rec_out = ctx.latest_recovery or _recover()
     res = rec_out.recovered_result
     brief = _deterministic_recovery_brief(
         machine_id,
@@ -446,7 +499,9 @@ async def run_recovery_workflow(
         total_cost_usd=res.total_cost_usd,
         comparison_results=[res],
         supervisor_brief=brief,
-        tool_calls_used=["trigger_breakdown_recovery"],
+        tool_calls_used=ctx.tool_calls_used or ["trigger_breakdown_recovery"],
+        fallback_reason=fallback_reason,
+        recovery=rec_out,
     )
 
 
@@ -556,6 +611,7 @@ async def run_advisor_workflow(
         deadline_hours=deadline_hours,
         mode=mode,
         natural_prompt=question,
+        persist=False,  # chat is read-only: never create phantom orders/runs
     )
     astar = next((r for r in compare_out.results if r.algorithm == "A*"), compare_out.results[-1])
     ucs = next((r for r in compare_out.results if r.algorithm == "UCS"), None)
@@ -574,17 +630,24 @@ async def run_advisor_workflow(
         diagnostics, intent, target_machine, gemini_ready=model is not None
     )
 
+    fallback_reason: str | None = None
+    total_units = diagnostics.operational_count + diagnostics.down_count
+    # Path the UI may lock onto the map: the bypass for what-if questions, else the live optimum.
+    advised_path = sim_bypass[0] if sim_bypass else astar.path
+
     if model is not None:
         advisor_agent = Agent[AgentContext](
             name="Supervisor Advisor Agent",
             model=model,
             instructions=(
                 "You are the ThreadPath AI Textile Mill Advisor powered by Google Gemini. "
-                "Be conversational, concise, and executive: if the supervisor greets you or asks what you can do, "
-                "greet them warmly, cite the live plant pulse from tools, and offer specific diagnostic/routing actions. "
-                "For operational questions, always ground your response by calling `scan_plant_bottlenecks`, "
-                "`compare_routing_algorithms`, or `inspect_factory_status` — NEVER invent machine IDs, times, costs, or OEE metrics. "
-                "Use crisp Markdown bullets where bold labels end cleanly (e.g. **Optimal Route:** ...)."
+                "Be conversational, concise and executive. The message contains a GROUNDING block of live, "
+                "tool-verified facts — treat it as authoritative and answer directly from it. "
+                "Call a tool ONLY when the supervisor asks for data the GROUNDING block lacks "
+                "(e.g. a specific stage's queues). NEVER invent machine IDs, times, costs or OEE numbers. "
+                "If greeted, greet warmly, cite the plant pulse and suggest 2-3 things you can do. "
+                "Format: short Markdown bullets with bold labels (e.g. **Optimal Route:** ...). "
+                "Keep answers under ~150 words unless asked for detail."
             ),
             tools=[inspect_factory_status, compare_routing_algorithms, scan_plant_bottlenecks],
         )
@@ -595,33 +658,73 @@ async def run_advisor_workflow(
             mode=mode,
             fabric_type=fabric_type,
             natural_prompt=question,
+            persist_runs=False,
         )
         history_block = ""
         if history:
             recent = history[-6:]
             history_lines = [f"{turn.role.upper()}: {turn.content}" for turn in recent]
             history_block = "Recent conversation:\n" + "\n".join(history_lines) + "\n\n"
-        sim_note = (
-            f"Non-destructive fault simulation for {sim_target}: path={' -> '.join(sim_bypass[0])}, "
-            f"time={sim_bypass[1]:.2f}h, cost=${sim_bypass[2]:.2f}.\n"
-            if sim_bypass and sim_target
-            else ""
-        )
+
+        grounding: dict[str, Any] = {
+            "active_batch": {
+                "fabric_type": fabric_type,
+                "quantity_meters": quantity_meters,
+                "deadline_hours": deadline_hours,
+                "mode": mode,
+            },
+            "plant": {
+                "operational_units": diagnostics.operational_count,
+                "down_units": diagnostics.down_count,
+                "oee_pct": diagnostics.plant_oee_pct,
+                "risk": f"{diagnostics.risk_level} ({diagnostics.risk_score}/100)",
+            },
+            "engines": [
+                {
+                    "algorithm": r.algorithm,
+                    "path": r.path,
+                    "time_hrs": r.total_time_hrs,
+                    "cost_usd": r.total_cost_usd,
+                    "nodes_expanded": r.nodes_expanded,
+                    "hops": r.hops,
+                }
+                for r in (astar, ucs, bfs, dfs)
+                if r is not None
+            ],
+            "top_alerts": [
+                {
+                    "machine": a.machine_id,
+                    "severity": a.severity,
+                    "title": a.title,
+                    "action": a.recommendation,
+                }
+                for a in diagnostics.alerts[:5]
+            ],
+            "preemptive_bypass": {
+                "machine": diagnostics.preemptive_bypass_machine,
+                "path": diagnostics.preemptive_bypass_path,
+                "time_hrs": diagnostics.preemptive_time_hrs,
+                "cost_usd": diagnostics.preemptive_cost_usd,
+            },
+        }
+        if sim_bypass and sim_target:
+            grounding["what_if_machine_down"] = {
+                "machine": sim_target,
+                "bypass_path": sim_bypass[0],
+                "time_hrs": sim_bypass[1],
+                "cost_usd": sim_bypass[2],
+                "time_delta_hrs": round(sim_bypass[1] - astar.total_time_hrs, 2),
+                "cost_delta_usd": round(sim_bypass[2] - astar.total_cost_usd, 2),
+                "within_deadline": sim_bypass[1] <= deadline_hours,
+                "sla_penalty_avoided_usd": round(MANUAL_REROUTE_BASELINE_HRS * SLA_PENALTY_USD_PER_HR, 2),
+                "note": "Simulation only — the machine is NOT actually marked down.",
+            }
         try:
-            res = await Runner.run(
+            res = await _run_agent(
                 advisor_agent,
-                (
-                    f"{history_block}"
-                    f"Supervisor message: {question}\n"
-                    f"Active batch: fabric_type={fabric_type}, quantity_meters={quantity_meters}, "
-                    f"deadline_hours={deadline_hours}, mode={mode}.\n"
-                    f"{sim_note}"
-                    f"Live Diagnostics Snapshot: risk_level={diagnostics.risk_level} ({diagnostics.risk_score}/100), "
-                    f"OEE={diagnostics.plant_oee_pct}%, alerts={len(diagnostics.alerts)}."
-                ),
-                context=ctx,
+                f"{history_block}Supervisor message: {question}\n\nGROUNDING:\n{json.dumps(grounding)}",
+                ctx,
             )
-            chosen = ctx.latest_compare.recommended_path if ctx.latest_compare else astar.path
             latency = round((time.perf_counter() - started) * 1000.0, 1)
             return AgentAskOut(
                 agent_mode="openai-agents-sdk",
@@ -629,17 +732,20 @@ async def run_advisor_workflow(
                 answer=str(res.final_output),
                 intent=intent,
                 latency_ms=latency,
-                tool_calls_used=ctx.tool_calls_used or ["scan_plant_bottlenecks"],
-                suggested_path=chosen,
+                tool_calls_used=list(
+                    dict.fromkeys(["scan_plant_bottlenecks", "compare_routing_algorithms", *ctx.tool_calls_used])
+                ),
+                suggested_path=advised_path,
                 suggested_actions=suggested_actions,
                 diagnostics=diagnostics,
             )
         except Exception as exc:  # noqa: BLE001
-            logger.warning("Gemini Advisor execution failed; using deterministic response: %s", exc)
+            fallback_reason = _classify_llm_failure(exc)
+            logger.warning("Advisor fell back to deterministic: %s (%s)", fallback_reason, exc)
 
     # Smart Intent-Aware Deterministic Copilot Response
     tools_used = ["scan_plant_bottlenecks", "compare_routing_algorithms"]
-    suggested_path = astar.path
+    suggested_path = advised_path
 
     if intent == "greeting":
         alert_count = len(diagnostics.alerts)
@@ -647,7 +753,7 @@ async def run_advisor_workflow(
         answer = "\n".join(
             [
                 "**Hello! ThreadPath AI Supervisor Copilot is online.**",
-                f"- **Live Mill Pulse:** {diagnostics.operational_count}/14 units operational · **{diagnostics.plant_oee_pct:.1f}% OEE** · Risk Score **{diagnostics.risk_score}/100** ({diagnostics.risk_level.upper()}).",
+                f"- **Live Mill Pulse:** {diagnostics.operational_count}/{total_units} units operational · **{diagnostics.plant_oee_pct:.1f}% OEE** · Risk Score **{diagnostics.risk_score}/100** ({diagnostics.risk_level.upper()}).",
                 f"- **Active Order ({fabric_type} · {quantity_meters:,.0f}m):** Best A* route is `{' -> '.join(astar.path)}` in **{astar.total_time_hrs:.2f} hrs** (`${astar.total_cost_usd:.2f}`).",
                 f"- **Priority Watch:** {alert_count} active item(s) — top flag: *{top_alert}*.",
                 "- **Ask me next:** Try asking to compare A* vs BFS/UCS/DFS, simulate a `W2` breakdown, or connect your Gemini API key above for full natural-language reasoning.",
@@ -657,7 +763,6 @@ async def run_advisor_workflow(
         tools_used.append("simulate_breakdown_recovery")
         fault_id = sim_target or "W2"
         if sim_bypass:
-            suggested_path = sim_bypass[0]
             delta_t = sim_bypass[1] - astar.total_time_hrs
             delta_c = sim_bypass[2] - astar.total_cost_usd
             sla_status = "within" if sim_bypass[1] <= deadline_hours else "over"
@@ -666,7 +771,7 @@ async def run_advisor_workflow(
                     f"**What-If Fault Simulation: Machine {fault_id} Offline**",
                     f"- **Recovered A* Bypass:** `{' -> '.join(sim_bypass[0])}`",
                     f"- **Schedule & Cost Impact:** **{sim_bypass[1]:.2f} hrs** ({delta_t:+.2f}h vs nominal, {sla_status} {deadline_hours:.0f}h cutoff) | **${sim_bypass[2]:.2f}** ({delta_c:+.2f} USD).",
-                    "- **SLA Protection:** Avoids ~4.5h manual floor downtime and **$675** late-shipment penalty.",
+                    f"- **SLA Protection:** Avoids ~{MANUAL_REROUTE_BASELINE_HRS:.1f}h manual floor downtime and **${MANUAL_REROUTE_BASELINE_HRS * SLA_PENALTY_USD_PER_HR:,.0f}** late-shipment penalty.",
                     f"- **Next Step:** Click **Simulate {fault_id} Breakdown Live** below to trigger persistence on the Factory Map.",
                 ]
             )
@@ -696,7 +801,7 @@ async def run_advisor_workflow(
         alert_lines = [
             f"- **{a.machine_id} ({a.severity.upper()}):** {a.title} — {a.recommendation}"
             for a in diagnostics.alerts[:3]
-        ] or ["- All 14 physical machines are balanced with low risk."]
+        ] or [f"- All {total_units} physical machines are balanced with low risk."]
         bypass_note = (
             f"Pre-emptive A* bypass around `{diagnostics.preemptive_bypass_machine}`: "
             f"`{' -> '.join(diagnostics.preemptive_bypass_path)}` "
@@ -734,4 +839,5 @@ async def run_advisor_workflow(
         suggested_path=suggested_path,
         suggested_actions=suggested_actions,
         diagnostics=diagnostics,
+        fallback_reason=fallback_reason,
     )

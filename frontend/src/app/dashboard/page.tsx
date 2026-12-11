@@ -10,25 +10,28 @@ import {
   Cpu,
   Database,
   Factory,
-  HelpCircle,
+  Layers,
   LogOut,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
+  Stethoscope,
 } from "lucide-react";
 import {
   AgentBriefPanel,
   type CopilotMessage,
 } from "@/components/AgentBriefPanel";
 import { AlgorithmComparisonTable } from "@/components/AlgorithmComparisonTable";
+import { Disclosure, StepHeading } from "@/components/Disclosure";
 import { FactoryGraphMap } from "@/components/FactoryGraphMap";
 import { FleetAndAuditView } from "@/components/FleetAndAuditView";
-import { KpiStrip } from "@/components/KpiStrip";
 import { MachineInspector } from "@/components/MachineInspector";
 import { OrderPlannerPanel } from "@/components/OrderPlannerPanel";
 import { PlantRiskRadar } from "@/components/PlantRiskRadar";
 import { RecoveryAlertCard } from "@/components/RecoveryAlertCard";
 import { ScenarioBar } from "@/components/ScenarioBar";
 import { SearchPlaybackPanel } from "@/components/SearchPlaybackPanel";
+import { StatusBanner } from "@/components/StatusBanner";
 import { WorkOrdersPanel } from "@/components/WorkOrdersPanel";
 import {
   type AgentActionItem,
@@ -56,10 +59,10 @@ const NAV_ITEMS: {
   mobileLabel: string;
   icon: React.ElementType;
 }[] = [
-  { id: "control", label: "Control Room", mobileLabel: "Floor", icon: Activity },
-  { id: "algorithms", label: "Algorithm Lab", mobileLabel: "Compare", icon: Cpu },
-  { id: "agents", label: "AI Command Center", mobileLabel: "AI Brief", icon: Bot },
-  { id: "fleet", label: "Fleet & Audit Ledger", mobileLabel: "Machines", icon: Database },
+  { id: "control", label: "Factory Floor", mobileLabel: "Floor", icon: Activity },
+  { id: "algorithms", label: "Compare Methods", mobileLabel: "Compare", icon: Cpu },
+  { id: "agents", label: "AI Assistant", mobileLabel: "AI", icon: Bot },
+  { id: "fleet", label: "Machines & History", mobileLabel: "Machines", icon: Database },
 ];
 
 export default function EnterpriseDashboardPage() {
@@ -96,7 +99,6 @@ export default function EnterpriseDashboardPage() {
   const [history, setHistory] = useState<RouteRunHistoryItem[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [showGuide, setShowGuide] = useState(true);
   const contentRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -330,31 +332,27 @@ export default function EnterpriseDashboardPage() {
     setBusy(true);
     setError(null);
     try {
-      const [recRes, agentRes] = await Promise.all([
-        threadPathApi.recoverRoute({
-          failed_machine_id: machineId,
-          fabric_type: fabricType,
-          quantity_meters: quantityMeters,
-          deadline_hours: deadlineHours,
-          mode,
-          peak_tariff: peakTariff,
-          previous_path: activePath.length ? activePath : undefined,
-          resume_mid_order: true,
-        }),
-        threadPathApi.agentRecover({
-          prompt: `Machine ${machineId} broke down mid-order for ${fabricType}, reroute immediately.`,
-          failed_machine_id: machineId,
-          quantity_meters: quantityMeters,
-          deadline_hours: deadlineHours,
-          mode,
-          previous_path: activePath.length ? activePath : undefined,
-        }),
-      ]);
-      setRecovery(recRes);
-      setPreviousPath(recRes.previous_path);
-      setActivePath(recRes.recovered_result.path);
-      setPlantOeePct(recRes.plant_oee_pct);
+      // One call: the Recovery agent marks the machine DOWN, re-runs A* and returns both the
+      // supervisor brief and the full recovery payload (no duplicate incident rows).
+      const agentRes = await threadPathApi.agentRecover({
+        prompt: `Machine ${machineId} broke down mid-order for ${fabricType}, reroute immediately.`,
+        failed_machine_id: machineId,
+        fabric_type: fabricType,
+        peak_tariff: peakTariff,
+        quantity_meters: quantityMeters,
+        deadline_hours: deadlineHours,
+        mode,
+        previous_path: activePath.length ? activePath : undefined,
+      });
       setAgentOutput(agentRes);
+      if (agentRes.recovery) {
+        setRecovery(agentRes.recovery);
+        setPreviousPath(agentRes.recovery.previous_path);
+        setActivePath(agentRes.recovery.recovered_result.path);
+        setPlantOeePct(agentRes.recovery.plant_oee_pct);
+      } else {
+        setActivePath(agentRes.chosen_path);
+      }
       await refreshFactoryOrdersHistory();
     } catch (err) {
       setError(String(err));
@@ -395,17 +393,26 @@ export default function EnterpriseDashboardPage() {
 
   const handleAskCopilot = async (q: string) => {
     const clean = q.trim();
-    if (!clean) return;
-    const historyPayload = copilotMessages.slice(-6).map((m) => ({
-      role: m.role,
-      content: m.content,
-    }));
+    if (!clean || busy) return;
+    const historyPayload = copilotMessages
+      .filter((m) => !m.error)
+      .slice(-6)
+      .map((m) => ({ role: m.role, content: m.content }));
     const userMsg: CopilotMessage = {
       id: `usr-${Date.now()}`,
       role: "user",
       content: clean,
     };
-    setCopilotMessages((prev) => [...prev, userMsg]);
+    setCopilotMessages((prev) => {
+      // A retry replaces the failed attempt (error bubble + its duplicate question).
+      const cleaned = prev.filter((m) => !(m.error && m.retryQuestion === clean));
+      const last = cleaned[cleaned.length - 1];
+      const base =
+        last && last.role === "user" && last.content === clean && prev.length !== cleaned.length
+          ? cleaned.slice(0, -1)
+          : cleaned;
+      return [...base, userMsg];
+    });
     setBusy(true);
     setError(null);
     try {
@@ -429,13 +436,22 @@ export default function EnterpriseDashboardPage() {
           toolCalls: res.tool_calls_used,
           suggestedPath: res.suggested_path,
           suggestedActions: res.suggested_actions,
+          fallbackReason: res.fallback_reason,
         },
       ]);
-      if (res.suggested_path.length) setActivePath(res.suggested_path);
+      // Chat is read-only: the map only changes when the supervisor clicks an action chip.
       if (res.diagnostics) setDiagnostics(res.diagnostics);
-      await refreshFactoryOrdersHistory();
     } catch (err) {
-      setError(String(err));
+      setCopilotMessages((prev) => [
+        ...prev,
+        {
+          id: `err-${Date.now()}`,
+          role: "assistant",
+          error: true,
+          retryQuestion: clean,
+          content: String(err).replace(/^Error:\s*/, ""),
+        },
+      ]);
     } finally {
       setBusy(false);
     }
@@ -510,7 +526,7 @@ export default function EnterpriseDashboardPage() {
               <div className="font-mono text-sm font-bold tracking-wider text-white">
                 THREADPATH.AI
               </div>
-              <div className="text-[11px] text-slate-400">Enterprise MES Console</div>
+              <div className="text-[11px] text-slate-400">Factory control panel</div>
             </div>
           </Link>
 
@@ -543,7 +559,7 @@ export default function EnterpriseDashboardPage() {
             className="w-full rounded-xl border border-white/10 bg-white/5 p-3 text-left text-xs transition hover:border-orange-400/40 hover:bg-white/10"
           >
             <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              <span>AI Engine</span>
+              <span>AI Assistant</span>
               <span
                 className={`h-2 w-2 rounded-full ${
                   agentStatus?.gemini_configured ? "bg-emerald-400" : "bg-orange-400"
@@ -553,12 +569,12 @@ export default function EnterpriseDashboardPage() {
             <div className="mt-1 font-mono text-[11px] font-semibold text-white">
               {agentStatus?.gemini_configured
                 ? agentStatus.active_model
-                : "Gemini Ready (Fallback)"}
+                : "Basic mode (no Gemini key)"}
             </div>
             <div className="mt-0.5 text-[10px] text-orange-300">
               {agentStatus?.gemini_configured
-                ? `Key: ${agentStatus.masked_key || "Saved"} · Manage`
-                : "Click to set Gemini Key ->"}
+                ? "Gemini is connected · Manage"
+                : "Tap to connect Gemini →"}
             </div>
           </button>
 
@@ -566,20 +582,20 @@ export default function EnterpriseDashboardPage() {
             <div className="rounded-xl border border-white/10 bg-white/5 p-3 text-xs">
               <div className="mb-2 flex items-center gap-1.5 font-semibold text-slate-200">
                 <SlidersHorizontal className="h-3.5 w-3.5 text-orange-400" />
-                Plant Telemetry
+                Plant status
               </div>
               <div className="flex justify-between text-slate-400">
-                <span>Operational</span>
+                <span>Machines working</span>
                 <span className="font-mono font-bold text-emerald-400">
                   {factory.operational_count}
                 </span>
               </div>
               <div className="mt-1 flex justify-between text-slate-400">
-                <span>Offline / Fault</span>
+                <span>Machines down</span>
                 <span className="font-mono font-bold text-rose-400">{factory.down_count}</span>
               </div>
               <div className="mt-1 flex justify-between text-slate-400">
-                <span>Plant OEE</span>
+                <span>Efficiency</span>
                 <span className="font-mono font-bold text-orange-400">
                   {plantOeePct.toFixed(1)}%
                 </span>
@@ -635,24 +651,34 @@ export default function EnterpriseDashboardPage() {
               <button
                 type="button"
                 onClick={() => setActiveTab("agents")}
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-mono text-[11px] font-bold transition ${
+                title="Open the AI Assistant for details"
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
                   diagnostics.risk_level === "critical" || diagnostics.risk_level === "high"
                     ? "border-rose-200 bg-rose-50 text-rose-800"
-                    : "border-amber-200 bg-amber-50 text-amber-800"
+                    : diagnostics.risk_level === "moderate"
+                    ? "border-amber-200 bg-amber-50 text-amber-800"
+                    : "border-emerald-200 bg-emerald-50 text-emerald-800"
                 }`}
               >
-                <span>Risk {diagnostics.risk_score}/100</span>
-                <span className="hidden sm:inline">· {diagnostics.alerts.length} Alerts</span>
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    diagnostics.risk_level === "critical" || diagnostics.risk_level === "high"
+                      ? "bg-rose-500"
+                      : diagnostics.risk_level === "moderate"
+                      ? "bg-amber-500"
+                      : "bg-emerald-500"
+                  }`}
+                />
+                Plant health:{" "}
+                {diagnostics.risk_level === "critical"
+                  ? "Critical"
+                  : diagnostics.risk_level === "high"
+                  ? "At risk"
+                  : diagnostics.risk_level === "moderate"
+                  ? "Keep an eye"
+                  : "Healthy"}
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => setShowGuide((v) => !v)}
-              className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-[#FAF9F7] px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-stone-100"
-            >
-              <HelpCircle className="h-3.5 w-3.5 text-[#C2410C]" />
-              <span className="hidden sm:inline">{showGuide ? "Hide Guide" : "Quick Guide"}</span>
-            </button>
             <button
               type="button"
               onClick={handleLogout}
@@ -686,113 +712,119 @@ export default function EnterpriseDashboardPage() {
             </div>
           )}
 
-          {showGuide && activeTab === "control" && (
-            <div className="rounded-xl border border-orange-200/80 bg-white p-3.5 shadow-sm">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="text-xs font-bold text-slate-900">
-                  Operator Quick Flow — Simple 3-Step Mill Control
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowGuide(false)}
-                  className="text-[11px] font-medium text-slate-500 hover:text-slate-800"
-                >
-                  Dismiss
-                </button>
-              </div>
-              <div className="mt-2 grid grid-cols-1 gap-2 text-[11px] text-slate-600 sm:grid-cols-3">
-                <div className="rounded-lg border border-stone-200 bg-[#FAF9F7] px-3 py-2">
-                  <span className="font-mono font-bold text-[#C2410C]">01 · Pick Order:</span>{" "}
-                  Select a buyer order below or create a new one with fabric GSM &amp; shade.
-                </div>
-                <div className="rounded-lg border border-stone-200 bg-[#FAF9F7] px-3 py-2">
-                  <span className="font-mono font-bold text-[#C2410C]">02 · Check Floor:</span>{" "}
-                  Green highlights show the selected Spinning-to-Packing machines &amp; cost.
-                </div>
-                <div className="rounded-lg border border-stone-200 bg-[#FAF9F7] px-3 py-2">
-                  <span className="font-mono font-bold text-[#C2410C]">03 · Handle Faults:</span>{" "}
-                  Tap any machine or click <strong>Fail</strong> to reroute without losing finished steps.
-                </div>
-              </div>
-            </div>
-          )}
-
-          <KpiStrip
-            results={comparisonResults}
-            recovery={recovery}
-            deadlineHours={deadlineHours}
-            activePath={activePath}
-            plantOeePct={plantOeePct}
-          />
-
+          {/* ───────── Factory Floor: one calm, top-to-bottom story ───────── */}
           {activeTab === "control" && (
             <>
-              <WorkOrdersPanel
-                orders={orders}
-                activeOrderId={activeOrderId}
-                busy={busy}
-                onSelectOrder={handleSelectOrder}
-                onCreateOrder={handleCreateOrder}
-                onAdvanceOrder={handleAdvanceOrder}
-                onRecoverOrder={handleRecoverOrder}
-              />
-
-              <ScenarioBar
-                scenarios={scenarios}
-                activeScenarioId={activeScenarioId}
-                busy={busy}
-                onSelectScenario={handleApplyScenario}
-              />
-
-              <OrderPlannerPanel
-                fabricType={fabricType}
-                quantityMeters={quantityMeters}
-                deadlineHours={deadlineHours}
-                mode={mode}
-                peakTariff={peakTariff}
-                prompt={prompt}
-                busy={busy}
-                onChangeFabric={setFabricType}
-                onChangeQuantity={setQuantityMeters}
-                onChangeDeadline={setDeadlineHours}
-                onChangeMode={setMode}
-                onChangePeakTariff={setPeakTariff}
-                onChangePrompt={setPrompt}
-                onRunCompare={handleCompare}
-                onRunAgentPlan={handleAgentPlan}
-                onSimulateW2Breakdown={() => triggerMachineRecovery("W2")}
-                onResetFactory={handleReset}
-              />
+              {factory && (
+                <StatusBanner
+                  results={comparisonResults}
+                  recovery={recovery}
+                  deadlineHours={deadlineHours}
+                  machines={factory.machines}
+                  busy={busy}
+                  onTestBreakdown={() => triggerMachineRecovery("W2")}
+                  onRestoreMachine={(id) => handleUpdateMachine(id, { status: "operational" })}
+                />
+              )}
 
               <RecoveryAlertCard recovery={recovery} />
 
-              <PlantRiskRadar
-                diagnostics={diagnostics}
-                busy={busy}
-                onSimulatePreemptiveBypass={triggerMachineRecovery}
-              />
-
-              <MachineInspector
-                machine={selectedMachine}
-                busy={busy}
-                onClose={() => setSelectedMachineId(null)}
-                onApplyQueue={(id, q) => handleUpdateMachine(id, { queue_wait_hrs: q })}
-                onTriggerBreakdown={triggerMachineRecovery}
-                onRestoreMachine={(id) => handleUpdateMachine(id, { status: "operational" })}
-              />
-
               {factory && (
-                <FactoryGraphMap
-                  machines={factory.machines}
-                  transfers={factory.transfers}
-                  activePath={activePath}
-                  previousPath={previousPath}
-                  fabricType={fabricType}
-                  selectedMachineId={selectedMachineId}
-                  onSelectMachine={(m) => setSelectedMachineId(m.id)}
-                  busy={busy}
-                />
+                <section className="space-y-3">
+                  <StepHeading
+                    step={1}
+                    title="Watch your order move through the mill"
+                    hint="The green line is the path your order takes. Tap any machine to see details or test a breakdown."
+                  />
+                  <MachineInspector
+                    machine={selectedMachine}
+                    busy={busy}
+                    onClose={() => setSelectedMachineId(null)}
+                    onApplyQueue={(id, q) => handleUpdateMachine(id, { queue_wait_hrs: q })}
+                    onTriggerBreakdown={triggerMachineRecovery}
+                    onRestoreMachine={(id) => handleUpdateMachine(id, { status: "operational" })}
+                  />
+                  <FactoryGraphMap
+                    machines={factory.machines}
+                    transfers={factory.transfers}
+                    activePath={activePath}
+                    previousPath={previousPath}
+                    fabricType={fabricType}
+                    selectedMachineId={selectedMachineId}
+                    onSelectMachine={(m) => setSelectedMachineId(m.id)}
+                    busy={busy}
+                  />
+                </section>
               )}
+
+              <section className="space-y-3">
+                <StepHeading
+                  step={2}
+                  title="Pick an order"
+                  hint="Choose a customer order to see its route, or add a new one."
+                />
+                <WorkOrdersPanel
+                  orders={orders}
+                  activeOrderId={activeOrderId}
+                  busy={busy}
+                  onSelectOrder={handleSelectOrder}
+                  onCreateOrder={handleCreateOrder}
+                  onAdvanceOrder={handleAdvanceOrder}
+                  onRecoverOrder={handleRecoverOrder}
+                />
+              </section>
+
+              <section className="space-y-2.5">
+                <StepHeading step={3} title="Want to explore more?" hint="Optional tools — open only what you need." />
+                <Disclosure
+                  icon={<Layers className="h-4 w-4" />}
+                  title="Try a ready-made situation"
+                  hint="Rush delivery, machines breaking, busy shift — one tap each"
+                >
+                  <ScenarioBar
+                    scenarios={scenarios}
+                    activeScenarioId={activeScenarioId}
+                    busy={busy}
+                    onSelectScenario={handleApplyScenario}
+                  />
+                </Disclosure>
+                <Disclosure
+                  icon={<SlidersHorizontal className="h-4 w-4" />}
+                  title="Plan a custom batch"
+                  hint="Choose fabric, size and priority yourself"
+                >
+                  <OrderPlannerPanel
+                    fabricType={fabricType}
+                    quantityMeters={quantityMeters}
+                    deadlineHours={deadlineHours}
+                    mode={mode}
+                    peakTariff={peakTariff}
+                    prompt={prompt}
+                    busy={busy}
+                    onChangeFabric={setFabricType}
+                    onChangeQuantity={setQuantityMeters}
+                    onChangeDeadline={setDeadlineHours}
+                    onChangeMode={setMode}
+                    onChangePeakTariff={setPeakTariff}
+                    onChangePrompt={setPrompt}
+                    onRunCompare={handleCompare}
+                    onRunAgentPlan={handleAgentPlan}
+                    onSimulateW2Breakdown={() => triggerMachineRecovery("W2")}
+                    onResetFactory={handleReset}
+                  />
+                </Disclosure>
+                <Disclosure
+                  icon={<Stethoscope className="h-4 w-4" />}
+                  title="Machine health check"
+                  hint="Which machines may cause trouble soon"
+                >
+                  <PlantRiskRadar
+                    diagnostics={diagnostics}
+                    busy={busy}
+                    onSimulatePreemptiveBypass={triggerMachineRecovery}
+                  />
+                </Disclosure>
+              </section>
             </>
           )}
 
@@ -811,30 +843,9 @@ export default function EnterpriseDashboardPage() {
 
           {activeTab === "agents" && (
             <>
-              <OrderPlannerPanel
-                fabricType={fabricType}
-                quantityMeters={quantityMeters}
-                deadlineHours={deadlineHours}
-                mode={mode}
-                peakTariff={peakTariff}
-                prompt={prompt}
-                busy={busy}
-                onChangeFabric={setFabricType}
-                onChangeQuantity={setQuantityMeters}
-                onChangeDeadline={setDeadlineHours}
-                onChangeMode={setMode}
-                onChangePeakTariff={setPeakTariff}
-                onChangePrompt={setPrompt}
-                onRunCompare={handleCompare}
-                onRunAgentPlan={handleAgentPlan}
-                onSimulateW2Breakdown={() => triggerMachineRecovery("W2")}
-                onResetFactory={handleReset}
-              />
-              <RecoveryAlertCard recovery={recovery} />
-              <PlantRiskRadar
-                diagnostics={diagnostics}
-                busy={busy}
-                onSimulatePreemptiveBypass={triggerMachineRecovery}
+              <StepHeading
+                title="Ask the AI assistant"
+                hint="Ask in plain English — it checks the live factory before it answers."
               />
               <AgentBriefPanel
                 agentOutput={agentOutput}
@@ -847,6 +858,43 @@ export default function EnterpriseDashboardPage() {
                 onExecuteAction={handleCopilotAction}
                 onAgentStatusUpdated={setAgentStatus}
               />
+              <RecoveryAlertCard recovery={recovery} />
+              <Disclosure
+                icon={<Sparkles className="h-4 w-4" />}
+                title="Plan a custom order with AI"
+                hint="Describe an order and get a written plan"
+              >
+                <OrderPlannerPanel
+                  fabricType={fabricType}
+                  quantityMeters={quantityMeters}
+                  deadlineHours={deadlineHours}
+                  mode={mode}
+                  peakTariff={peakTariff}
+                  prompt={prompt}
+                  busy={busy}
+                  onChangeFabric={setFabricType}
+                  onChangeQuantity={setQuantityMeters}
+                  onChangeDeadline={setDeadlineHours}
+                  onChangeMode={setMode}
+                  onChangePeakTariff={setPeakTariff}
+                  onChangePrompt={setPrompt}
+                  onRunCompare={handleCompare}
+                  onRunAgentPlan={handleAgentPlan}
+                  onSimulateW2Breakdown={() => triggerMachineRecovery("W2")}
+                  onResetFactory={handleReset}
+                />
+              </Disclosure>
+              <Disclosure
+                icon={<Stethoscope className="h-4 w-4" />}
+                title="Machine health check"
+                hint="Which machines may cause trouble soon"
+              >
+                <PlantRiskRadar
+                  diagnostics={diagnostics}
+                  busy={busy}
+                  onSimulatePreemptiveBypass={triggerMachineRecovery}
+                />
+              </Disclosure>
             </>
           )}
 

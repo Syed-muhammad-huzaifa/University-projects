@@ -77,7 +77,7 @@ export function FleetAndAuditView({
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-base font-semibold text-slate-900">
-              Factory Machine Fleet &amp; Telemetry
+              All machines
             </h2>
             <p className="text-xs text-slate-500">
               Live machine status, energy draw, batch capacity, and queue delays.
@@ -265,7 +265,7 @@ export function FleetAndAuditView({
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-base font-semibold text-slate-900">
-              Routing &amp; Recovery Audit Ledger
+              History of routing &amp; recoveries
             </h2>
             <p className="text-xs text-slate-500">
               Historical record of production plans and machine fault recoveries.

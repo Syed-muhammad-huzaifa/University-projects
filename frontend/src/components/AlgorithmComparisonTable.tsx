@@ -25,7 +25,7 @@ export function AlgorithmComparisonTable({ results }: AlgorithmComparisonTablePr
     <div className="space-y-4 rounded-xl border border-stone-200 bg-white p-4 shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-base font-semibold text-slate-900">
-          Search Algorithm Comparison &amp; Expansion Trace
+          Four ways to find a route — compared
         </h2>
         <button
           type="button"

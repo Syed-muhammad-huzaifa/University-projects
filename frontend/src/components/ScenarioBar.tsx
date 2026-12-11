@@ -25,11 +25,11 @@ export function ScenarioBar({
         <div className="flex items-center gap-2">
           <Layers className="h-4 w-4 text-[#C2410C]" />
           <h2 className="text-sm font-semibold text-slate-900">
-            Quick Mill Situations (1-Click Test)
+            Ready-made situations
           </h2>
         </div>
         <span className="text-[11px] text-slate-500">
-          Test rush deliveries, machine outages, or shift congestion instantly
+          Tap one to see how the mill reacts
         </span>
       </div>
       <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">

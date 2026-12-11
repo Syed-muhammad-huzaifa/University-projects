@@ -169,9 +169,11 @@ async def agent_recover_endpoint(
             db,
             prompt=payload.prompt,
             failed_machine_id=machine_id,
+            fabric_type=payload.fabric_type,
             quantity_meters=payload.quantity_meters,
             deadline_hours=payload.deadline_hours,
             mode=payload.mode,
+            peak_tariff=payload.peak_tariff,
             previous_path=payload.previous_path,
         )
     except KeyError as exc:

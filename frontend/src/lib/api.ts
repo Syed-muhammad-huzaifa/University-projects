@@ -132,6 +132,10 @@ export interface AgentWorkflowResponse {
   comparison_results: SearchResult[];
   supervisor_brief: string;
   tool_calls_used: string[];
+  /** Why the live LLM was bypassed (quota, bad key, timeout...); null when the LLM answered. */
+  fallback_reason?: string | null;
+  /** Full recovery payload returned by /agents/recover (completed prefix, deltas, SLA). */
+  recovery?: RouteRecoverResponse | null;
 }
 
 export interface BottleneckAlertItem {
@@ -201,6 +205,7 @@ export interface AgentAskResponse {
   suggested_path: string[];
   suggested_actions?: AgentActionItem[];
   diagnostics: PlantDiagnosticsResponse | null;
+  fallback_reason?: string | null;
 }
 
 export interface RouteRunHistoryItem {
@@ -288,7 +293,7 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
     const raw = lastErr instanceof Error ? lastErr.message : String(lastErr);
     if (raw.toLowerCase().includes("failed to fetch")) {
       throw new Error(
-        "Connecting to ThreadPath backend (port 8000) failed. Please wait a moment and click Retry."
+        `Could not reach the ThreadPath backend at ${getApiBase()}. Check that it is running, then click Retry.`
       );
     }
     throw new Error(raw);
@@ -405,6 +410,8 @@ export const threadPathApi = {
   agentRecover: (payload: {
     prompt: string;
     failed_machine_id: string;
+    fabric_type: string;
+    peak_tariff?: boolean;
     quantity_meters: number;
     deadline_hours: number;
     mode: OptimizationMode;

@@ -108,7 +108,9 @@ def compare_and_persist(
     goal_node: str = "END",
     natural_prompt: str | None = None,
     agent_summary: str | None = None,
+    persist: bool = True,
 ) -> RouteCompareOut:
+    """Run all four engines. With ``persist=False`` (chat what-ifs) nothing is written to the DB."""
     graph = load_factory_graph(
         db,
         quantity_meters=quantity_meters,
@@ -120,33 +122,36 @@ def compare_and_persist(
     astar_res = next((r for r in results if r.algorithm == "A*"), results[-1])
     snap = get_factory_snapshot(db)
 
-    order = ProductionOrder(
-        fabric_type=fabric_type,
-        quantity_meters=quantity_meters,
-        deadline_hours=deadline_hours,
-        mode=mode,
-        natural_prompt=natural_prompt,
-    )
-    db.add(order)
-    db.flush()
+    run_id = 0
+    if persist:
+        order = ProductionOrder(
+            fabric_type=fabric_type,
+            quantity_meters=quantity_meters,
+            deadline_hours=deadline_hours,
+            mode=mode,
+            natural_prompt=natural_prompt,
+        )
+        db.add(order)
+        db.flush()
 
-    serialized = [asdict(r) for r in results]
-    run = RouteRun(
-        order_id=order.id,
-        run_type="plan",
-        chosen_algorithm="A*" if astar_res.found else "NONE",
-        chosen_path=astar_res.path,
-        total_time_hrs=astar_res.total_time_hrs,
-        total_cost_usd=astar_res.total_cost_usd,
-        comparison_results=serialized,
-        agent_summary=agent_summary,
-    )
-    db.add(run)
-    db.commit()
-    db.refresh(run)
+        serialized = [asdict(r) for r in results]
+        run = RouteRun(
+            order_id=order.id,
+            run_type="plan",
+            chosen_algorithm="A*" if astar_res.found else "NONE",
+            chosen_path=astar_res.path,
+            total_time_hrs=astar_res.total_time_hrs,
+            total_cost_usd=astar_res.total_cost_usd,
+            comparison_results=serialized,
+            agent_summary=agent_summary,
+        )
+        db.add(run)
+        db.commit()
+        db.refresh(run)
+        run_id = run.id
 
     return RouteCompareOut(
-        run_id=run.id,
+        run_id=run_id,
         fabric_type=fabric_type,
         quantity_meters=quantity_meters,
         deadline_hours=deadline_hours,

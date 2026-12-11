@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass, field
 
 from agents import RunContextWrapper, function_tool
@@ -33,6 +34,10 @@ class AgentContext:
     mode: OptimizationMode = "balanced"
     fabric_type: str = "Cotton"
     natural_prompt: str = ""
+    peak_tariff: bool = False
+    previous_path: list[str] | None = None
+    # Chat what-ifs must not write phantom orders/runs into the audit ledger.
+    persist_runs: bool = True
     tool_calls_used: list[str] = field(default_factory=list)
     latest_compare: RouteCompareOut | None = None
     latest_recovery: RouteRecoverOut | None = None
@@ -99,7 +104,9 @@ def compare_routing_algorithms(
         quantity_meters=quantity_meters,
         deadline_hours=deadline_hours,
         mode=normalized_mode,
+        peak_tariff=ctx.context.peak_tariff,
         natural_prompt=ctx.context.natural_prompt or None,
+        persist=ctx.context.persist_runs,
     )
     ctx.context.latest_compare = result
     return result.model_dump_json()
@@ -124,9 +131,12 @@ def trigger_breakdown_recovery(
     result = recover_and_persist(
         ctx.context.db,
         failed_machine_id=failed_machine_id.upper(),
+        fabric_type=ctx.context.fabric_type,
         quantity_meters=quantity_meters,
         deadline_hours=deadline_hours,
         mode=normalized_mode,
+        peak_tariff=ctx.context.peak_tariff,
+        previous_path=ctx.context.previous_path,
     )
     ctx.context.latest_recovery = result
     return result.model_dump_json()
@@ -143,14 +153,14 @@ def compute_plant_diagnostics(
     snapshot = get_factory_snapshot(db)
     oee = _compute_plant_oee(snapshot.machines)
     alerts: list[BottleneckAlertOut] = []
-    score = 8
+    raw = 0.0
     top_risk_machine: str | None = None
 
     for m in snapshot.machines:
         if m.stage.startswith("virtual"):
             continue
         if m.status != "operational":
-            score += 32
+            raw += 45
             top_risk_machine = top_risk_machine or m.id
             alerts.append(
                 BottleneckAlertOut(
@@ -164,7 +174,7 @@ def compute_plant_diagnostics(
                 )
             )
         elif m.maintenance_hours_left <= 10.0:
-            score += 22
+            raw += 18
             if top_risk_machine is None:
                 top_risk_machine = m.id
             alerts.append(
@@ -180,7 +190,7 @@ def compute_plant_diagnostics(
             )
 
         if m.queue_wait_hrs >= 2.0 and m.status == "operational":
-            score += 14
+            raw += 9
             alerts.append(
                 BottleneckAlertOut(
                     machine_id=m.id,
@@ -194,7 +204,7 @@ def compute_plant_diagnostics(
             )
 
         if len(m.active_order_codes) >= 2 and m.status == "operational":
-            score += 10
+            raw += 2
             alerts.append(
                 BottleneckAlertOut(
                     machine_id=m.id,
@@ -207,7 +217,13 @@ def compute_plant_diagnostics(
                 )
             )
 
-    score = min(100, score)
+    # Most severe first so the UI's "top 3" are always the ones that matter.
+    severity_rank = {"critical": 0, "warning": 1, "info": 2}
+    alerts.sort(key=lambda a: severity_rank[a.severity])
+
+    # Diminishing returns: a handful of info-level notes never saturates the gauge,
+    # while real outages push it toward 100 quickly.
+    score = int(round(100 * (1 - math.exp(-raw / 70.0)))) if raw else 4
     risk_level = (
         "critical"
         if score >= 75
@@ -254,7 +270,7 @@ def scan_plant_bottlenecks(
     fabric_type: str = "Export Cotton",
 ) -> str:
     """
-    Scan all 14 physical textile machines for preventive maintenance risks, queue delays,
+    Scan every physical textile machine for preventive maintenance risks, queue delays,
     multi-order contention, and compute a pre-emptive A* bypass route.
     """
     ctx.context.tool_calls_used.append("scan_plant_bottlenecks")
