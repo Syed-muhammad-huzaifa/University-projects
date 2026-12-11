@@ -69,7 +69,7 @@ def load_factory_graph(
     fabric_type: str = "Cotton",
     peak_tariff: bool = False,
 ) -> FactoryGraph:
-    """Build a live FactoryGraph from current Neon/SQLite DB machine states."""
+    """Build a live FactoryGraph from current Neon PostgreSQL DB machine states."""
     ensure_seeded(db)
     machine_rows = db.scalars(select(Machine)).all()
     transfer_rows = db.scalars(select(Transfer)).all()

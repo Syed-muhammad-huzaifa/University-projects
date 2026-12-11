@@ -4,11 +4,19 @@ backend/__pycache__/
 **/__pycache__/
 *.pyc
 .pytest_cache/
-backend/.env
+**/.env
+**/.env.*
+!backend/.env.example
+!frontend/.env.local.example
 backend/threadpath_dev.db
+*.db
+*.db-journal
+
+# Vercel local links & secrets
+.vercel/
+**/.vercel/
 
 # Next.js / Frontend
 frontend/node_modules/
 frontend/.next/
-frontend/.env.local
 frontend/out/

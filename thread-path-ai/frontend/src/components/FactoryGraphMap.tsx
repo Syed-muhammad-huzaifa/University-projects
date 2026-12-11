@@ -40,11 +40,11 @@ function isEdgeInPath(fromId: string, toId: string, path: string[]): boolean {
 }
 
 const STAGE_GROUPS: { key: string[]; label: string }[] = [
-  { key: ["spinning"], label: "1. Spinning (Yarn Prep)" },
-  { key: ["weaving"], label: "2. Weaving (Fabric Looms)" },
-  { key: ["dyeing", "dye_finish"], label: "3. Dyeing & Wet Processing" },
-  { key: ["finishing"], label: "4. Finishing & Heat-Set" },
-  { key: ["packing"], label: "5. Inspection & Dispatch" },
+  { key: ["spinning"], label: "1. Spinning (making yarn)" },
+  { key: ["weaving"], label: "2. Weaving (making fabric)" },
+  { key: ["dyeing", "dye_finish"], label: "3. Dyeing (adding color)" },
+  { key: ["finishing"], label: "4. Finishing (softening & setting)" },
+  { key: ["packing"], label: "5. Packing & shipping" },
 ];
 
 export function FactoryGraphMap({
@@ -75,28 +75,28 @@ export function FactoryGraphMap({
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-base font-semibold text-slate-900">
-            Live Factory Floor Map ({fabricType})
+            Factory floor · {fabricType}
           </h2>
           <p className="text-xs text-slate-500">
-            Tap any machine to change its waiting queue, check service hours, or test a breakdown.
+            Follow the green line from left (raw yarn) to right (shipping). Tap a machine for details.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
           <span className="flex items-center gap-1.5">
             <span className="inline-block h-2.5 w-2.5 rounded-full bg-emerald-600" />
-            Selected Line
+            Your order&apos;s route
           </span>
           <span className="flex items-center gap-1.5">
             <span className="inline-block h-2.5 w-2.5 rounded-full bg-rose-600" />
-            Machine Down
+            Broken
           </span>
           <span className="flex items-center gap-1.5">
             <span className="inline-block h-2.5 w-2.5 rounded-full bg-amber-500" />
-            High Queue / Service Due
+            Busy or service due
           </span>
           <span className="flex items-center gap-1.5">
             <span className="inline-block h-2.5 w-2.5 rounded-full border border-stone-300 bg-stone-200" />
-            Incompatible
+            Can&apos;t handle this fabric
           </span>
         </div>
       </div>
@@ -104,7 +104,7 @@ export function FactoryGraphMap({
       {/* Plain-English Active Line Summary */}
       {physicalActiveSteps.length > 0 && (
         <div className="mb-3 flex flex-wrap items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50/50 px-3 py-2 text-xs">
-          <span className="mr-1 font-semibold text-emerald-900">Active Route:</span>
+          <span className="mr-1 font-semibold text-emerald-900">Your order goes through:</span>
           {physicalActiveSteps.map((step, idx) => (
             <React.Fragment key={step.id}>
               <button

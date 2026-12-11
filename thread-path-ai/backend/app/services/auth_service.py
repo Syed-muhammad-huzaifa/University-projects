@@ -84,7 +84,7 @@ def decode_access_token(token: str) -> dict | None:
 
 
 def ensure_demo_user(db: Session) -> User:
-    """Ensure the seeded presentation supervisor account exists in Neon/SQLite."""
+    """Ensure the seeded presentation supervisor account exists in Neon PostgreSQL."""
     existing = db.scalar(select(User).where(User.email == DEMO_SUPERVISOR_EMAIL))
     if existing is not None:
         return existing

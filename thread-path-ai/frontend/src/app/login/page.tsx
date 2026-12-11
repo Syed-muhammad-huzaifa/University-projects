@@ -107,7 +107,7 @@ export default function LoginPage() {
           <div>
             <Link
               href="/"
-              className="mb-4 inline-flex items-center gap-2 font-mono text-xs font-semibold text-[#C2410C] hover:underline lg:hidden"
+              className="mb-4 inline-flex items-center gap-2 font-mono text-xs font-semibold text-[#C2410C] hover:underline"
             >
               <Factory className="h-4 w-4" />
               Back to ThreadPath AI

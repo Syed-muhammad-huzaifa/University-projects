@@ -71,10 +71,10 @@ export function OrderPlannerPanel({
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-base font-semibold text-slate-900">
-            Custom Batch Planner &amp; Fault Test
+            Plan a custom batch
           </h2>
           <p className="text-[11px] text-slate-500">
-            Pick fabric, meters, and priority — or test a sudden machine breakdown anytime.
+            Choose fabric, size and priority, then press a button below.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">

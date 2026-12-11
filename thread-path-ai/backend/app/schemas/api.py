@@ -153,6 +153,8 @@ class AgentPlanIn(BaseModel):
 class AgentRecoverIn(BaseModel):
     prompt: str = Field(min_length=3, max_length=1000)
     failed_machine_id: str = Field(default="W2", min_length=1, max_length=16)
+    fabric_type: str = "Cotton"
+    peak_tariff: bool = False
     quantity_meters: float = Field(default=5000.0, gt=0, le=100000)
     deadline_hours: float = Field(default=72.0, gt=0)
     mode: OptimizationMode = "balanced"
@@ -169,6 +171,97 @@ class AgentWorkflowOut(BaseModel):
     comparison_results: list[SearchResultOut]
     supervisor_brief: str
     tool_calls_used: list[str]
+    # Why the live LLM was bypassed (quota, bad key, timeout...). None when the LLM answered.
+    fallback_reason: str | None = None
+    # Full recovery payload (completed prefix, deltas, SLA) so the UI needs only one call.
+    recovery: RouteRecoverOut | None = None
+
+
+class BottleneckAlertOut(BaseModel):
+    machine_id: str
+    machine_name: str
+    floor_zone: str
+    severity: Literal["critical", "warning", "info"]
+    category: Literal["offline", "maintenance", "contention", "congestion"]
+    title: str
+    recommendation: str
+
+
+class PlantDiagnosticsOut(BaseModel):
+    risk_score: int
+    risk_level: Literal["low", "moderate", "high", "critical"]
+    plant_oee_pct: float
+    operational_count: int
+    down_count: int
+    alerts: list[BottleneckAlertOut]
+    preemptive_bypass_machine: str | None = None
+    preemptive_bypass_path: list[str] = Field(default_factory=list)
+    preemptive_time_hrs: float | None = None
+    preemptive_cost_usd: float | None = None
+
+
+class AgentStatusOut(BaseModel):
+    configured_provider: str
+    active_model: str
+    gemini_model: str = "gemini-2.5-flash"
+    gemini_configured: bool
+    masked_key: str = ""
+    sdk_ready: bool
+    available_models: list[str] = Field(
+        default_factory=lambda: ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"]
+    )
+
+
+class AgentConfigIn(BaseModel):
+    gemini_api_key: str | None = Field(default=None, max_length=256)
+    gemini_model: str = Field(default="gemini-2.5-flash", min_length=3, max_length=64)
+    verify_connection: bool = True
+    clear_key: bool = False
+
+
+class AgentConfigOut(AgentStatusOut):
+    verified: bool = False
+    latency_ms: float | None = None
+    message: str = ""
+
+
+class ChatTurnIn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=2000)
+
+
+class AgentActionOut(BaseModel):
+    type: Literal[
+        "apply_route",
+        "simulate_breakdown",
+        "open_algorithms",
+        "run_planner",
+        "configure_key",
+    ]
+    label: str
+    machine_id: str | None = None
+
+
+class AgentAskIn(BaseModel):
+    question: str = Field(min_length=1, max_length=1000)
+    fabric_type: str = "Export Cotton"
+    quantity_meters: float = Field(default=5000.0, gt=0, le=100000)
+    deadline_hours: float = Field(default=42.0, gt=0)
+    mode: OptimizationMode = "balanced"
+    history: list[ChatTurnIn] = Field(default_factory=list)
+
+
+class AgentAskOut(BaseModel):
+    agent_mode: Literal["openai-agents-sdk", "deterministic-fallback"]
+    model_used: str
+    answer: str
+    intent: str = "analysis"
+    latency_ms: float | None = None
+    tool_calls_used: list[str]
+    suggested_path: list[str] = Field(default_factory=list)
+    suggested_actions: list[AgentActionOut] = Field(default_factory=list)
+    diagnostics: PlantDiagnosticsOut | None = None
+    fallback_reason: str | None = None
 
 
 class RouteRunOut(BaseModel):

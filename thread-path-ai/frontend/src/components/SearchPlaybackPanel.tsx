@@ -64,7 +64,7 @@ export function SearchPlaybackPanel({
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-base font-semibold text-slate-900">
-              Interactive Search Expansion Playback
+              Watch the search think, step by step
             </h3>
             <p className="text-xs text-slate-500">
               Watch how each algorithm explores the textile factory graph step by step.
@@ -241,7 +241,7 @@ export function SearchPlaybackPanel({
 
       <div className="min-w-0 rounded-xl border border-stone-200 bg-white p-4 shadow-sm">
         <h3 className="text-sm font-semibold text-slate-900">
-          Admissible Heuristic h(n) Lower Bounds
+          How A* estimates the remaining work, h(n)
         </h3>
         <p className="mt-1 text-xs text-slate-500">
           Stage-level minimum remaining cost from each node to END (guarantees h(n) &le; h*(n)).

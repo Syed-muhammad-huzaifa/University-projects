@@ -132,6 +132,80 @@ export interface AgentWorkflowResponse {
   comparison_results: SearchResult[];
   supervisor_brief: string;
   tool_calls_used: string[];
+  /** Why the live LLM was bypassed (quota, bad key, timeout...); null when the LLM answered. */
+  fallback_reason?: string | null;
+  /** Full recovery payload returned by /agents/recover (completed prefix, deltas, SLA). */
+  recovery?: RouteRecoverResponse | null;
+}
+
+export interface BottleneckAlertItem {
+  machine_id: string;
+  machine_name: string;
+  floor_zone: string;
+  severity: "critical" | "warning" | "info";
+  category: "offline" | "maintenance" | "contention" | "congestion";
+  title: string;
+  recommendation: string;
+}
+
+export interface PlantDiagnosticsResponse {
+  risk_score: number;
+  risk_level: "low" | "moderate" | "high" | "critical";
+  plant_oee_pct: number;
+  operational_count: number;
+  down_count: number;
+  alerts: BottleneckAlertItem[];
+  preemptive_bypass_machine: string | null;
+  preemptive_bypass_path: string[];
+  preemptive_time_hrs: number | null;
+  preemptive_cost_usd: number | null;
+}
+
+export interface AgentStatusResponse {
+  configured_provider: string;
+  active_model: string;
+  gemini_model?: string;
+  gemini_configured: boolean;
+  masked_key?: string;
+  sdk_ready: boolean;
+  available_models?: string[];
+}
+
+export interface AgentConfigInput {
+  gemini_api_key?: string;
+  gemini_model: string;
+  verify_connection?: boolean;
+  clear_key?: boolean;
+}
+
+export interface AgentConfigResponse extends AgentStatusResponse {
+  verified: boolean;
+  latency_ms: number | null;
+  message: string;
+}
+
+export interface ChatTurnInput {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export interface AgentActionItem {
+  type: "apply_route" | "simulate_breakdown" | "open_algorithms" | "run_planner" | "configure_key";
+  label: string;
+  machine_id?: string | null;
+}
+
+export interface AgentAskResponse {
+  agent_mode: "openai-agents-sdk" | "deterministic-fallback";
+  model_used: string;
+  answer: string;
+  intent?: string;
+  latency_ms?: number | null;
+  tool_calls_used: string[];
+  suggested_path: string[];
+  suggested_actions?: AgentActionItem[];
+  diagnostics: PlantDiagnosticsResponse | null;
+  fallback_reason?: string | null;
 }
 
 export interface RouteRunHistoryItem {
@@ -176,7 +250,13 @@ function getApiBase(): string {
       host !== "localhost" &&
       CONFIGURED_API_BASE.includes("localhost")
     ) {
-      return `${window.location.protocol}//${host}:8000`;
+      let port = "8000";
+      try {
+        port = new URL(CONFIGURED_API_BASE).port || "8000";
+      } catch {
+        port = "8000";
+      }
+      return `${window.location.protocol}//${host}:${port}`;
     }
   }
   return CONFIGURED_API_BASE;
@@ -213,7 +293,7 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
     const raw = lastErr instanceof Error ? lastErr.message : String(lastErr);
     if (raw.toLowerCase().includes("failed to fetch")) {
       throw new Error(
-        "Connecting to ThreadPath backend (port 8000) failed. Please wait a moment and click Retry."
+        `Could not reach the ThreadPath backend at ${getApiBase()}. Check that it is running, then click Retry.`
       );
     }
     throw new Error(raw);
@@ -330,12 +410,45 @@ export const threadPathApi = {
   agentRecover: (payload: {
     prompt: string;
     failed_machine_id: string;
+    fabric_type: string;
+    peak_tariff?: boolean;
     quantity_meters: number;
     deadline_hours: number;
     mode: OptimizationMode;
     previous_path?: string[];
   }) =>
     apiFetch<AgentWorkflowResponse>("/api/agents/recover", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  getAgentStatus: () => apiFetch<AgentStatusResponse>("/api/agents/status"),
+  getAgentConfig: () => apiFetch<AgentStatusResponse>("/api/agents/config"),
+  saveAgentConfig: (payload: AgentConfigInput) =>
+    apiFetch<AgentConfigResponse>("/api/agents/config", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  getDiagnostics: (params?: {
+    fabric_type?: string;
+    quantity_meters?: number;
+    mode?: OptimizationMode;
+  }) => {
+    const q = new URLSearchParams();
+    if (params?.fabric_type) q.set("fabric_type", params.fabric_type);
+    if (params?.quantity_meters) q.set("quantity_meters", String(params.quantity_meters));
+    if (params?.mode) q.set("mode", params.mode);
+    const qs = q.toString();
+    return apiFetch<PlantDiagnosticsResponse>(`/api/agents/diagnostics${qs ? `?${qs}` : ""}`);
+  },
+  askAgentCopilot: (payload: {
+    question: string;
+    fabric_type: string;
+    quantity_meters: number;
+    deadline_hours: number;
+    mode: OptimizationMode;
+    history?: ChatTurnInput[];
+  }) =>
+    apiFetch<AgentAskResponse>("/api/agents/ask", {
       method: "POST",
       body: JSON.stringify(payload),
     }),

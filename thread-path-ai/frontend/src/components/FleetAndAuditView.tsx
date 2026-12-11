@@ -2,25 +2,35 @@
 
 import React, { useState } from "react";
 import { Download, RefreshCw } from "lucide-react";
-import type { Machine, MachineStatus, RouteRunHistoryItem } from "@/lib/api";
+import { GeminiConfigCard } from "@/components/GeminiConfigCard";
+import type {
+  AgentStatusResponse,
+  Machine,
+  MachineStatus,
+  RouteRunHistoryItem,
+} from "@/lib/api";
 
 interface FleetAndAuditViewProps {
   machines: Machine[];
   history: RouteRunHistoryItem[];
+  agentStatus: AgentStatusResponse | null;
   busy: boolean;
   onUpdateMachine: (
     machineId: string,
     payload: { status?: MachineStatus; queue_wait_hrs?: number }
   ) => void;
   onResetFactory: () => void;
+  onAgentStatusUpdated: (next: AgentStatusResponse) => void;
 }
 
 export function FleetAndAuditView({
   machines,
   history,
+  agentStatus,
   busy,
   onUpdateMachine,
   onResetFactory,
+  onAgentStatusUpdated,
 }: FleetAndAuditViewProps) {
   const [filter, setFilter] = useState<"all" | "plan" | "recovery">("all");
   const physicalMachines = machines.filter((m) => !m.stage.startsWith("virtual"));
@@ -57,11 +67,17 @@ export function FleetAndAuditView({
 
   return (
     <div className="space-y-5">
+      <GeminiConfigCard
+        agentStatus={agentStatus}
+        onStatusUpdated={onAgentStatusUpdated}
+        variant="light"
+      />
+
       <div className="rounded-xl border border-stone-200 bg-white p-4 shadow-sm">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-base font-semibold text-slate-900">
-              Factory Machine Fleet &amp; Telemetry
+              All machines
             </h2>
             <p className="text-xs text-slate-500">
               Live machine status, energy draw, batch capacity, and queue delays.
@@ -249,7 +265,7 @@ export function FleetAndAuditView({
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-base font-semibold text-slate-900">
-              Routing &amp; Recovery Audit Ledger
+              History of routing &amp; recoveries
             </h2>
             <p className="text-xs text-slate-500">
               Historical record of production plans and machine fault recoveries.
