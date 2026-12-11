@@ -145,6 +145,7 @@ def compare_routes_endpoint(
         peak_tariff=payload.peak_tariff,
         start_node=payload.start_node,
         goal_node=payload.goal_node,
+        persist=payload.persist,
     )
 
 

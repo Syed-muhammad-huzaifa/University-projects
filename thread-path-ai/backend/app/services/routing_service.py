@@ -10,6 +10,7 @@ from app.db.seed import ensure_seeded, load_factory_graph, set_machine_status_in
 from app.engine.algorithms import astar_route, compare_all_algorithms
 from app.engine.dataset import DEFAULT_MACHINE_BY_ID
 from app.engine.models import OptimizationMode, SearchResult
+from app.services.factory_cache import get_machines_and_transfers
 from app.schemas.api import (
     FactorySnapshotOut,
     MachineOut,
@@ -28,7 +29,7 @@ def _to_result_out(res: SearchResult) -> SearchResultOut:
     return SearchResultOut(**asdict(res))
 
 
-def _compute_plant_oee(machines: list[MachineOut]) -> float:
+def _compute_plant_oee(machines) -> float:  # any objects with stage/status/queue_wait_hrs
     physical = [m for m in machines if not m.stage.startswith("virtual")]
     if not physical:
         return 100.0
@@ -42,8 +43,7 @@ def _compute_plant_oee(machines: list[MachineOut]) -> float:
 
 def get_factory_snapshot(db: Session) -> FactorySnapshotOut:
     ensure_seeded(db)
-    machines = db.scalars(select(Machine).order_by(Machine.pos_x, Machine.pos_y)).all()
-    transfers = db.scalars(select(Transfer)).all()
+    machines, transfers = get_machines_and_transfers(db)
     active_orders = db.scalars(select(WorkOrder).where(WorkOrder.status != "completed")).all()
 
     orders_by_machine: dict[str, list[str]] = {}
@@ -120,7 +120,7 @@ def compare_and_persist(
     )
     results = compare_all_algorithms(graph, start=start_node, goal=goal_node)
     astar_res = next((r for r in results if r.algorithm == "A*"), results[-1])
-    snap = get_factory_snapshot(db)
+    cached_machines, _ = get_machines_and_transfers(db)  # served from memory, no DB round trip
 
     run_id = 0
     if persist:
@@ -146,8 +146,7 @@ def compare_and_persist(
             agent_summary=agent_summary,
         )
         db.add(run)
-        db.commit()
-        db.refresh(run)
+        db.commit()  # run.id is already populated (expire_on_commit=False), no refresh needed
         run_id = run.id
 
     return RouteCompareOut(
@@ -157,7 +156,7 @@ def compare_and_persist(
         deadline_hours=deadline_hours,
         mode=mode,
         peak_tariff=peak_tariff,
-        plant_oee_pct=_compute_plant_oee(snap.machines),
+        plant_oee_pct=_compute_plant_oee(cached_machines),
         recommended_algorithm="A*" if astar_res.found else "NONE",
         recommended_path=astar_res.path,
         within_deadline=astar_res.found and astar_res.total_time_hrs <= deadline_hours,
@@ -276,7 +275,6 @@ def recover_and_persist(
     )
     db.add(run)
     db.commit()
-    db.refresh(run)
 
     delay_avoided = (
         round(max(0.0, MANUAL_REROUTE_BASELINE_HRS - (recovered_res.execution_time_ms / 3_600_000.0)), 2)
@@ -284,7 +282,7 @@ def recover_and_persist(
         else 0.0
     )
     sla_saved = round(delay_avoided * SLA_PENALTY_USD_PER_HR, 2)
-    snap = get_factory_snapshot(db)
+    cached_machines, _ = get_machines_and_transfers(db)
 
     return RouteRecoverOut(
         run_id=run.id,
@@ -299,7 +297,7 @@ def recover_and_persist(
         cost_delta_usd=cost_delta,
         manual_delay_avoided_hrs=delay_avoided,
         sla_penalty_avoided_usd=sla_saved,
-        plant_oee_pct=_compute_plant_oee(snap.machines),
+        plant_oee_pct=_compute_plant_oee(cached_machines),
         within_deadline=recovered_res.found and recovered_res.total_time_hrs <= deadline_hours,
     )
 

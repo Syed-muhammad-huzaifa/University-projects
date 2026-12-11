@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import React, { useEffect, useRef, useState } from "react";
 import {
@@ -8,10 +8,7 @@ import {
   Check,
   CheckCircle2,
   Copy,
-  Download,
-  History,
   KeyRound,
-  Printer,
   RotateCcw,
   Send,
   Settings2,
@@ -24,8 +21,6 @@ import { GeminiConfigCard } from "@/components/GeminiConfigCard";
 import type {
   AgentActionItem,
   AgentStatusResponse,
-  AgentWorkflowResponse,
-  RouteRunHistoryItem,
 } from "@/lib/api";
 
 export interface CopilotMessage {
@@ -46,10 +41,8 @@ export interface CopilotMessage {
 }
 
 interface AgentBriefPanelProps {
-  agentOutput: AgentWorkflowResponse | null;
   agentStatus: AgentStatusResponse | null;
   messages: CopilotMessage[];
-  history: RouteRunHistoryItem[];
   busy: boolean;
   onAskCopilot: (question: string) => void;
   onClearChat: () => void;
@@ -159,7 +152,7 @@ function renderInlineSegments(line: string, dark: boolean) {
   });
 }
 
-function renderRichInline(text: string, dark = false) {
+export function renderRichInline(text: string, dark = false) {
   return text.split("\n").map((rawLine, lineIdx) => {
     const trimmed = rawLine.trim();
     if (!trimmed) {
@@ -198,17 +191,14 @@ function renderRichInline(text: string, dark = false) {
 }
 
 export function AgentBriefPanel({
-  agentOutput,
   agentStatus,
   messages,
-  history,
   busy,
   onAskCopilot,
   onClearChat,
   onExecuteAction,
   onAgentStatusUpdated,
 }: AgentBriefPanelProps) {
-  const [copied, setCopied] = useState(false);
   const [question, setQuestion] = useState("");
   const [showKeyConfig, setShowKeyConfig] = useState(false);
   const [applied, setApplied] = useState<Record<string, boolean>>({});
@@ -226,42 +216,6 @@ export function AgentBriefPanel({
     await navigator.clipboard.writeText(text);
     setCopiedMsg(id);
     setTimeout(() => setCopiedMsg((cur) => (cur === id ? null : cur)), 1600);
-  };
-
-  const buildMarkdownReport = () => {
-    if (!agentOutput) return "";
-    return [
-      "# ThreadPath AI — Supervisor Shift Report",
-      "",
-      `- **Agent Mode:** ${agentOutput.agent_mode} (${agentOutput.model_used})`,
-      `- **Chosen Route:** ${agentOutput.chosen_path.join(" -> ")}`,
-      `- **Total Time:** ${agentOutput.total_time_hrs.toFixed(2)} hrs`,
-      `- **Total Cost:** $${agentOutput.total_cost_usd.toFixed(2)}`,
-      `- **Tools Used:** ${agentOutput.tool_calls_used.join(", ")}`,
-      "",
-      "## Supervisor Summary",
-      agentOutput.supervisor_brief,
-    ].join("\n");
-  };
-
-  const handleCopy = async () => {
-    const md = buildMarkdownReport();
-    if (!md) return;
-    await navigator.clipboard.writeText(md);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1800);
-  };
-
-  const handleDownload = () => {
-    const md = buildMarkdownReport();
-    if (!md) return;
-    const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "threadpath-shift-report.md";
-    a.click();
-    URL.revokeObjectURL(url);
   };
 
   const handleAskSubmit = (e: React.FormEvent) => {
@@ -555,126 +509,7 @@ export function AgentBriefPanel({
           </button>
         </form>
       </div>
-
-      {/* Explainer Shift Brief & Audit Log */}
-      <div className="grid gap-4 lg:grid-cols-2">
-        <div className="rounded-xl border border-stone-200 bg-white p-4 shadow-sm">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Bot className="h-4 w-4 text-[#C2410C]" />
-              <h2 className="text-base font-semibold text-slate-900">
-                Explainer Agent Supervisor Brief
-              </h2>
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {agentOutput && (
-                <>
-                  <span className="rounded-full border border-stone-200 bg-[#FAF9F7] px-2.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700">
-                    {agentOutput.agent_mode} · {agentOutput.model_used}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={handleCopy}
-                    className="inline-flex items-center gap-1 rounded border border-stone-300 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-stone-50"
-                  >
-                    {copied ? (
-                      <Check className="h-3 w-3 text-emerald-600" />
-                    ) : (
-                      <Copy className="h-3 w-3" />
-                    )}
-                    {copied ? "Copied" : "Copy"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleDownload}
-                    className="inline-flex items-center gap-1 rounded border border-stone-300 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-stone-50"
-                  >
-                    <Download className="h-3 w-3" />
-                    .md
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => window.print()}
-                    className="inline-flex items-center gap-1 rounded border border-stone-300 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-stone-50"
-                  >
-                    <Printer className="h-3 w-3" />
-                    Print
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
-
-          {agentOutput ? (
-            <div className="space-y-2 text-sm text-slate-700">
-              <div className="space-y-1 rounded-xl border border-stone-200 bg-[#FAF9F7] p-3.5 text-xs text-slate-800">
-                {renderRichInline(agentOutput.supervisor_brief, false)}
-              </div>
-              {agentOutput.fallback_reason && (
-                <div className="flex items-start gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-800">
-                  <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
-                  <span>
-                    Live Gemini was unavailable — {agentOutput.fallback_reason.toLowerCase()}. This brief was
-                    generated by the deterministic, tool-grounded fallback.
-                  </span>
-                </div>
-              )}
-              <div className="text-[11px] text-slate-500">
-                Tools invoked:{" "}
-                <span className="font-mono font-semibold text-emerald-700">
-                  {agentOutput.tool_calls_used.join(", ") || "none"}
-                </span>
-              </div>
-            </div>
-          ) : (
-            <p className="text-xs text-slate-500">
-              Click &ldquo;Plan Best Route with AI&rdquo; or &ldquo;Simulate Loom W2 Breakdown&rdquo;
-              to generate an exportable supervisor brief via Planner, Recovery, and Explainer agents.
-            </p>
-          )}
-        </div>
-
-        <div className="rounded-xl border border-stone-200 bg-white p-4 shadow-sm">
-          <div className="mb-3 flex items-center gap-2">
-            <History className="h-4 w-4 text-[#C2410C]" />
-            <h2 className="text-base font-semibold text-slate-900">
-              Execution &amp; Recovery Log
-            </h2>
-          </div>
-
-          {history.length === 0 ? (
-            <p className="text-xs text-slate-500">No routing runs recorded yet.</p>
-          ) : (
-            <div className="max-h-60 space-y-2 overflow-y-auto pr-1">
-              {history.map((item) => (
-                <div
-                  key={item.id}
-                  className="flex items-center justify-between rounded-xl border border-stone-200 bg-[#FAF9F7] px-3 py-2 text-xs"
-                >
-                  <div>
-                    <span
-                      className={`mr-2 rounded px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase ${
-                        item.run_type === "recovery"
-                          ? "bg-orange-100 text-[#9A3412]"
-                          : "bg-emerald-100 text-emerald-800"
-                      }`}
-                    >
-                      {item.run_type}
-                      {item.failed_machine_id ? ` (${item.failed_machine_id})` : ""}
-                    </span>
-                    <span className="font-mono text-slate-700">
-                      {item.chosen_path.join(" → ")}
-                    </span>
-                  </div>
-                  <div className="shrink-0 pl-2 text-right font-mono font-semibold text-slate-900">
-                    {item.total_time_hrs.toFixed(1)}h · ${item.total_cost_usd.toFixed(0)}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
     </div>
   );
 }
+

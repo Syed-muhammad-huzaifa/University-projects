@@ -1,6 +1,7 @@
-"use client";
+﻿"use client";
 
 import React, { useState } from "react";
+import { pkr } from "@/lib/money";
 import { Download, RefreshCw } from "lucide-react";
 import { GeminiConfigCard } from "@/components/GeminiConfigCard";
 import type {
@@ -170,7 +171,7 @@ export function FleetAndAuditView({
                 <th className="px-3 py-2 font-semibold">GSM Spec</th>
                 <th className="px-3 py-2 font-semibold">Service Due</th>
                 <th className="px-3 py-2 font-semibold">Active Orders</th>
-                <th className="px-3 py-2 font-semibold">Cost ($/1k)</th>
+                <th className="px-3 py-2 font-semibold">Cost (Rs per 1,000 m)</th>
                 <th className="px-3 py-2 font-semibold">Queue (hrs)</th>
                 <th className="px-3 py-2 font-semibold">Status</th>
               </tr>
@@ -203,7 +204,7 @@ export function FleetAndAuditView({
                       : "Idle"}
                   </td>
                   <td className="px-3 py-2 font-mono tabular-nums text-slate-700">
-                    ${m.cost_per_1k}
+                    {pkr(m.cost_per_1k)}
                   </td>
                   <td className="px-3 py-2">
                     <div className="flex items-center gap-1.5">
@@ -313,7 +314,7 @@ export function FleetAndAuditView({
                   {r.failed_machine_id ? ` (${r.failed_machine_id})` : ""}
                 </span>
                 <span className="font-mono font-semibold text-slate-900">
-                  {r.total_time_hrs.toFixed(1)}h · ${r.total_cost_usd.toFixed(0)}
+                  {r.total_time_hrs.toFixed(1)}h · {pkr(r.total_cost_usd)}
                 </span>
               </div>
               <div className="mt-1.5 font-mono text-[11px] text-slate-700">
@@ -358,7 +359,7 @@ export function FleetAndAuditView({
                     {r.total_time_hrs.toFixed(2)}h
                   </td>
                   <td className="px-3 py-2 font-mono tabular-nums text-[#C2410C]">
-                    ${r.total_cost_usd.toFixed(2)}
+                    {pkr(r.total_cost_usd)}
                   </td>
                   <td className="px-3 py-2 font-mono tabular-nums text-slate-600">
                     {r.recovery_time_ms !== null ? `${r.recovery_time_ms.toFixed(3)} ms` : "—"}
@@ -372,3 +373,4 @@ export function FleetAndAuditView({
     </div>
   );
 }
+

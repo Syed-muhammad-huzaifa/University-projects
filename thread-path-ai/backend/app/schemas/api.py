@@ -78,6 +78,8 @@ class RouteCompareIn(BaseModel):
     peak_tariff: bool = False
     start_node: str = "START"
     goal_node: str = "END"
+    # False = "just recalculate for the screen", nothing is saved to history (faster, no clutter).
+    persist: bool = True
 
 
 class RouteCompareOut(BaseModel):

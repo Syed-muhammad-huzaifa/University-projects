@@ -1,6 +1,7 @@
-"use client";
+﻿"use client";
 
 import React, { useEffect, useState } from "react";
+import { pkr } from "@/lib/money";
 import { AlertTriangle, CheckCircle2, Sliders, X } from "lucide-react";
 import type { Machine } from "@/lib/api";
 
@@ -53,7 +54,7 @@ export function MachineInspector({
           <p className="mt-1 text-xs text-slate-500">
             Hall: <span className="font-medium text-slate-800">{machine.floor_zone || "Main Floor"}</span> ·
             Range: <span className="font-medium text-slate-800">{machine.gsm_range || "100–450 GSM"}</span> ·
-            Speed: {machine.base_time_per_1k}h/1k · Cost: ${machine.cost_per_1k}/1k · Max Batch:{" "}
+            Speed: {machine.base_time_per_1k}h/1k · Cost: {pkr(machine.cost_per_1k)}/1k · Max Batch:{" "}
             {machine.max_batch_meters}m
           </p>
           <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px]">
@@ -136,3 +137,4 @@ export function MachineInspector({
     </div>
   );
 }
+

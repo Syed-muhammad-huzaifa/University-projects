@@ -1,6 +1,7 @@
-"use client";
+﻿"use client";
 
 import React, { useState } from "react";
+import { pkr } from "@/lib/money";
 import type { SearchResult } from "@/lib/api";
 
 interface AlgorithmComparisonTableProps {
@@ -57,7 +58,7 @@ export function AlgorithmComparisonTable({ results }: AlgorithmComparisonTablePr
                   )}
                 </div>
                 <div className="font-mono text-xs font-bold text-[#C2410C]">
-                  {r.found ? `${r.total_time_hrs.toFixed(1)}h · $${r.total_cost_usd.toFixed(0)}` : "No route"}
+                  {r.found ? `${r.total_time_hrs.toFixed(1)}h · ${pkr(r.total_cost_usd)}` : "No route"}
                 </div>
               </div>
               <div className="mt-1.5 font-mono text-[11px] text-slate-700">
@@ -112,7 +113,7 @@ export function AlgorithmComparisonTable({ results }: AlgorithmComparisonTablePr
                     {r.found ? `${r.total_time_hrs.toFixed(2)}h` : "—"}
                   </td>
                   <td className="px-3 py-2.5 font-mono font-semibold tabular-nums text-[#C2410C]">
-                    {r.found ? `$${r.total_cost_usd.toFixed(2)}` : "—"}
+                    {r.found ? pkr(r.total_cost_usd) : "—"}
                   </td>
                   <td className="px-3 py-2.5 font-mono tabular-nums text-slate-900">
                     {r.nodes_expanded}
@@ -182,7 +183,7 @@ export function AlgorithmComparisonTable({ results }: AlgorithmComparisonTablePr
                     />
                   </div>
                   <span className="w-16 text-right font-mono tabular-nums text-slate-700">
-                    {r.found ? `$${r.total_cost_usd.toFixed(0)}` : "N/A"}
+                    {r.found ? pkr(r.total_cost_usd) : "N/A"}
                   </span>
                 </div>
               );
@@ -230,3 +231,4 @@ export function AlgorithmComparisonTable({ results }: AlgorithmComparisonTablePr
     </div>
   );
 }
+

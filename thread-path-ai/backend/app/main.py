@@ -11,7 +11,14 @@ from app.api.orders import router as orders_router
 from app.api.routes import router as factory_router
 from app.config import get_settings
 from app.db.seed import ensure_seeded
-from app.db.session import Base, SessionLocal, engine, ensure_schema_columns
+from app.db.session import (
+    Base,
+    SessionLocal,
+    engine,
+    ensure_schema_columns,
+    start_keepalive,
+    warm_pool,
+)
 
 
 @asynccontextmanager
@@ -20,7 +27,10 @@ async def lifespan(_app: FastAPI):
     ensure_schema_columns(engine)
     with SessionLocal() as db:
         ensure_seeded(db)
+    warm_pool()
+    stop_keepalive = start_keepalive()
     yield
+    stop_keepalive.set()
 
 
 def create_app() -> FastAPI:

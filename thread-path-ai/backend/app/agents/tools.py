@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from agents import RunContextWrapper, function_tool
 from sqlalchemy.orm import Session
 
+from app.currency import pkr_payload
 from app.engine.algorithms import astar_route
 from app.engine.graph import FactoryGraph
 from app.engine.models import OptimizationMode
@@ -71,11 +72,13 @@ def inspect_factory_status(
         and (normalized_filter in ("", "all") or m.stage == normalized_filter)
     ]
     return json.dumps(
-        {
-            "operational_count": snapshot.operational_count,
-            "down_count": snapshot.down_count,
-            "machines": machines,
-        }
+        pkr_payload(
+            {
+                "operational_count": snapshot.operational_count,
+                "down_count": snapshot.down_count,
+                "machines": machines,
+            }
+        )
     )
 
 
@@ -109,7 +112,7 @@ def compare_routing_algorithms(
         persist=ctx.context.persist_runs,
     )
     ctx.context.latest_compare = result
-    return result.model_dump_json()
+    return json.dumps(pkr_payload(result.model_dump()))  # the AI only ever sees rupees
 
 
 @function_tool
@@ -139,7 +142,7 @@ def trigger_breakdown_recovery(
         previous_path=ctx.context.previous_path,
     )
     ctx.context.latest_recovery = result
-    return result.model_dump_json()
+    return json.dumps(pkr_payload(result.model_dump()))
 
 
 def compute_plant_diagnostics(

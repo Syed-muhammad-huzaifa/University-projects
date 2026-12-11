@@ -1,6 +1,7 @@
-"use client";
+﻿"use client";
 
 import React from "react";
+import { pkr, pkrShort } from "@/lib/money";
 import type { Machine, Transfer } from "@/lib/api";
 
 interface FactoryGraphMapProps {
@@ -184,7 +185,7 @@ export function FactoryGraphMap({
                       </div>
                       <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-600">
                         <span>Queue: {machine.queue_wait_hrs.toFixed(1)}h</span>
-                        <span>· ${machine.cost_per_1k}/1k</span>
+                        <span>· {pkr(machine.cost_per_1k)}/1k</span>
                         {loadCount > 0 && (
                           <span className="font-semibold text-[#9A3412]">
                             · {loadCount} order{loadCount > 1 ? "s" : ""}
@@ -364,7 +365,7 @@ export function FactoryGraphMap({
                 className={isVirtual ? "cursor-default" : "cursor-pointer"}
               >
                 <title>
-                  {`${machine.name} (${machine.status}) — Queue: ${machine.queue_wait_hrs}h | Cost: $${machine.cost_per_1k}/1k | Max Batch: ${machine.max_batch_meters}m`}
+                  {`${machine.name} (${machine.status}) — Queue: ${machine.queue_wait_hrs}h | Cost: ${pkr(machine.cost_per_1k)}/1k | Max Batch: ${machine.max_batch_meters}m`}
                 </title>
                 {isSelected && (
                   <rect
@@ -423,7 +424,7 @@ export function FactoryGraphMap({
                       ? "INCOMPAT"
                       : highQueue
                       ? `Q:${machine.queue_wait_hrs.toFixed(1)}h`
-                      : `$${machine.cost_per_1k}/k`}
+                      : `${pkrShort(machine.cost_per_1k)}/k`}
                   </text>
                 )}
                 {!isVirtual && (machine.active_order_codes?.length || 0) > 1 && (
@@ -465,3 +466,4 @@ export function FactoryGraphMap({
     </div>
   );
 }
+

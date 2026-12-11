@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
@@ -21,7 +21,12 @@ import {
   AgentBriefPanel,
   type CopilotMessage,
 } from "@/components/AgentBriefPanel";
+import { AlgoPicker } from "@/components/AlgoPicker";
 import { AlgorithmComparisonTable } from "@/components/AlgorithmComparisonTable";
+import { ChangeNotice, type ChangeNoticeData } from "@/components/ChangeNotice";
+import { PlanContext } from "@/components/PlanContext";
+import { PlanReport } from "@/components/PlanReport";
+import { pkr } from "@/lib/money";
 import { Disclosure, StepHeading } from "@/components/Disclosure";
 import { FactoryGraphMap } from "@/components/FactoryGraphMap";
 import { FleetAndAuditView } from "@/components/FleetAndAuditView";
@@ -65,6 +70,44 @@ const NAV_ITEMS: {
   { id: "fleet", label: "Machines & History", mobileLabel: "Machines", icon: Database },
 ];
 
+interface RouteSummary {
+  path: string[];
+  time: number;
+  cost: number;
+}
+
+function summarizeRoute(results: SearchResult[], path: string[]): RouteSummary | null {
+  const key = path.join(">");
+  const hit =
+    results.find((r) => r.found && r.path.join(">") === key) ??
+    results.find((r) => r.algorithm === "A*" && r.found) ??
+    null;
+  return hit ? { path: hit.path, time: hit.total_time_hrs, cost: hit.total_cost_usd } : null;
+}
+
+function describeChange(before: RouteSummary | null, after: RouteSummary | null): string[] {
+  if (!after) return ["No working route exists right now."];
+  const lines: string[] = [];
+  const names = (p: string[]) => p.filter((id) => id !== "START" && id !== "END").join(" → ");
+  if (!before) {
+    lines.push(`Route: ${names(after.path)}`, `${after.time.toFixed(1)} h · ${pkr(after.cost)}`);
+    return lines;
+  }
+  if (before.path.join(">") === after.path.join(">")) {
+    lines.push(`Route stayed the same (${names(after.path)}) — it is still the best one.`);
+  } else {
+    lines.push(`Old route: ${names(before.path)}`, `New route: ${names(after.path)}`);
+  }
+  const dt = after.time - before.time;
+  const dc = after.cost - before.cost;
+  const sign = (n: number) => (n >= 0 ? "+" : "−");
+  lines.push(
+    `Time: ${before.time.toFixed(1)} h → ${after.time.toFixed(1)} h (${Math.abs(dt) < 0.05 ? "no change" : `${sign(dt)}${Math.abs(dt).toFixed(1)} h`})`,
+    `Cost: ${pkr(before.cost)} → ${pkr(after.cost)} (${Math.abs(dc) < 0.5 ? "no change" : pkr(dc, { signed: true })})`
+  );
+  return lines;
+}
+
 export default function EnterpriseDashboardPage() {
   const router = useRouter();
   const [user, setUser] = useState<StoredUser | null>(null);
@@ -100,6 +143,39 @@ export default function EnterpriseDashboardPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  const [selectedAlgo, setSelectedAlgo] = useState("A*");
+  const [notice, setNotice] = useState<ChangeNoticeData | null>(null);
+  const [busyLabel, setBusyLabel] = useState("Working");
+
+  // Any new plan/recovery goes back to showing the recommended (A*) route.
+  useEffect(() => {
+    setSelectedAlgo("A*");
+  }, [activePath, recovery]);
+
+  const currentSummary = (): RouteSummary | null => {
+    if (recovery?.recovered_result.found) {
+      const r = recovery.recovered_result;
+      return { path: r.path, time: r.total_time_hrs, cost: r.total_cost_usd };
+    }
+    return summarizeRoute(comparisonResults, activePath);
+  };
+
+  const announce = (
+    title: string,
+    before: RouteSummary | null,
+    after: RouteSummary | null,
+    extra: Partial<ChangeNoticeData> & { extraLines?: string[] } = {}
+  ) => {
+    const { extraLines = [], ...rest } = extra;
+    setNotice({
+      id: Date.now(),
+      title,
+      lines: [...describeChange(before, after), ...extraLines],
+      tone: "ok",
+      ...rest,
+    });
+    if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "smooth" });
+  };
 
   useEffect(() => {
     const mm = gsap.matchMedia();
@@ -127,6 +203,11 @@ export default function EnterpriseDashboardPage() {
     setDiagnostics(diag);
   }, []);
 
+  // Don't make the user wait for the side panels: show the result first, refresh data right behind it.
+  const refreshInBackground = useCallback(() => {
+    void refreshFactoryOrdersHistory().catch((err) => setError(err instanceof Error ? err.message : String(err)));
+  }, [refreshFactoryOrdersHistory]);
+
   useEffect(() => {
     const session = getStoredSession();
     if (!session) {
@@ -148,6 +229,7 @@ export default function EnterpriseDashboardPage() {
           deadline_hours: 42,
           mode: "balanced",
           peak_tariff: false,
+          persist: false,
         })
         .then((res) => {
           setActivePath(res.recommended_path);
@@ -171,8 +253,12 @@ export default function EnterpriseDashboardPage() {
   };
 
   const handleApplyScenario = async (scenarioId: string) => {
+    setBusyLabel("Applying the situation and re-planning");
+    const before = currentSummary();
     setBusy(true);
     setError(null);
+    setAgentOutput(null);
+    setActiveOrderId(null);
     setRecovery(null);
     setPreviousPath([]);
     setSelectedMachineId(null);
@@ -188,7 +274,14 @@ export default function EnterpriseDashboardPage() {
       setActivePath(res.comparison.recommended_path);
       setComparisonResults(res.comparison.results);
       setPlantOeePct(res.comparison.plant_oee_pct);
-      await refreshFactoryOrdersHistory();
+      refreshInBackground();
+      const sc = scenarios.find((s) => s.id === scenarioId);
+      announce(
+        `Situation applied: ${sc?.title ?? scenarioId}`,
+        before,
+        summarizeRoute(res.comparison.results, res.comparison.recommended_path),
+        { extraLines: [`Now planning ${res.scenario.quantity_meters.toLocaleString("en-US")} m of ${res.scenario.fabric_type}, deadline ${res.scenario.deadline_hours} h.`] }
+      );
     } catch (err) {
       setError(String(err));
     } finally {
@@ -197,6 +290,9 @@ export default function EnterpriseDashboardPage() {
   };
 
   const handleSelectOrder = async (ord: WorkOrderItem) => {
+    setBusyLabel("Loading this order's route");
+    setAgentOutput(null);
+    setActiveScenarioId(null);
     setActiveOrderId(ord.id);
     setFabricType(ord.fabric_type);
     setQuantityMeters(ord.quantity_meters);
@@ -214,6 +310,7 @@ export default function EnterpriseDashboardPage() {
         deadline_hours: ord.deadline_hours,
         mode: ord.mode,
         peak_tariff: ord.peak_tariff,
+        persist: false,
       });
       setComparisonResults(res.results);
       setPlantOeePct(res.plant_oee_pct);
@@ -238,7 +335,7 @@ export default function EnterpriseDashboardPage() {
     setError(null);
     try {
       const created = await threadPathApi.createOrder(payload);
-      await refreshFactoryOrdersHistory();
+      refreshInBackground();
       await handleSelectOrder(created);
     } catch (err) {
       setError(String(err));
@@ -254,7 +351,7 @@ export default function EnterpriseDashboardPage() {
       const updated = await threadPathApi.advanceOrder(orderId);
       setActiveOrderId(updated.id);
       setActivePath(updated.assigned_path);
-      await refreshFactoryOrdersHistory();
+      refreshInBackground();
     } catch (err) {
       setError(String(err));
     } finally {
@@ -263,6 +360,8 @@ export default function EnterpriseDashboardPage() {
   };
 
   const handleRecoverOrder = async (orderId: number) => {
+    setBusyLabel("Finding a backup route");
+    const before = currentSummary();
     setBusy(true);
     setError(null);
     try {
@@ -272,7 +371,14 @@ export default function EnterpriseDashboardPage() {
       setPreviousPath(res.recovery.previous_path);
       setActivePath(res.order.assigned_path);
       setPlantOeePct(res.recovery.plant_oee_pct);
-      await refreshFactoryOrdersHistory();
+      refreshInBackground();
+      const r = res.recovery.recovered_result;
+      announce(
+        `Machine ${res.recovery.failed_machine_id} failed — order rerouted`,
+        before,
+        r.found ? { path: r.path, time: r.total_time_hrs, cost: r.total_cost_usd } : null,
+        { tone: "warn" }
+      );
     } catch (err) {
       setError(String(err));
     } finally {
@@ -281,8 +387,11 @@ export default function EnterpriseDashboardPage() {
   };
 
   const handleCompare = async () => {
+    setBusyLabel("Running all 4 algorithms");
+    const before = currentSummary();
     setBusy(true);
     setError(null);
+    setAgentOutput(null);
     setRecovery(null);
     setPreviousPath([]);
     try {
@@ -296,7 +405,17 @@ export default function EnterpriseDashboardPage() {
       setActivePath(res.recommended_path);
       setComparisonResults(res.results);
       setPlantOeePct(res.plant_oee_pct);
-      await refreshFactoryOrdersHistory();
+      refreshInBackground();
+      announce("Compared all 4 algorithms", before, summarizeRoute(res.results, res.recommended_path), {
+        extraLines: [
+          res.results
+            .map((r) => `${r.algorithm}: ${r.found ? `${pkr(r.total_cost_usd)}, ${r.nodes_expanded} checks` : "no route"}`)
+            .join("  ·  "),
+          "Tip: use the “Show the route found by” dropdown on the map to see each one.",
+        ],
+        actionLabel: "See the full comparison",
+        onAction: () => setActiveTab("algorithms"),
+      });
     } catch (err) {
       setError(String(err));
     } finally {
@@ -305,6 +424,8 @@ export default function EnterpriseDashboardPage() {
   };
 
   const handleAgentPlan = async () => {
+    setBusyLabel("The AI is planning your route (up to ~15 s)");
+    const before = currentSummary();
     setBusy(true);
     setError(null);
     setRecovery(null);
@@ -320,7 +441,10 @@ export default function EnterpriseDashboardPage() {
       setAgentOutput(res);
       setActivePath(res.chosen_path);
       setComparisonResults(res.comparison_results);
-      await refreshFactoryOrdersHistory();
+      refreshInBackground();
+      announce("AI planned your route", before, summarizeRoute(res.comparison_results, res.chosen_path), {
+        extraLines: ["The AI's written report is shown right below this box."],
+      });
     } catch (err) {
       setError(String(err));
     } finally {
@@ -329,6 +453,8 @@ export default function EnterpriseDashboardPage() {
   };
 
   const triggerMachineRecovery = async (machineId: string) => {
+    setBusyLabel(`Machine ${machineId} is down — the AI is finding a new route (up to ~15 s)`);
+    const before = currentSummary();
     setBusy(true);
     setError(null);
     try {
@@ -350,10 +476,17 @@ export default function EnterpriseDashboardPage() {
         setPreviousPath(agentRes.recovery.previous_path);
         setActivePath(agentRes.recovery.recovered_result.path);
         setPlantOeePct(agentRes.recovery.plant_oee_pct);
+        const r = agentRes.recovery.recovered_result;
+        announce(
+          `Machine ${machineId} broke — order rerouted`,
+          before,
+          r.found ? { path: r.path, time: r.total_time_hrs, cost: r.total_cost_usd } : null,
+          { tone: "warn", extraLines: ["Finished work was kept; only the remaining steps moved."] }
+        );
       } else {
         setActivePath(agentRes.chosen_path);
       }
-      await refreshFactoryOrdersHistory();
+      refreshInBackground();
     } catch (err) {
       setError(String(err));
     } finally {
@@ -365,6 +498,8 @@ export default function EnterpriseDashboardPage() {
     machineId: string,
     payload: { status?: MachineStatus; queue_wait_hrs?: number }
   ) => {
+    setBusyLabel(`Updating ${machineId} and re-planning`);
+    const before = currentSummary();
     setBusy(true);
     setError(null);
     try {
@@ -375,6 +510,7 @@ export default function EnterpriseDashboardPage() {
         deadline_hours: deadlineHours,
         mode,
         peak_tariff: peakTariff,
+        persist: false,
       });
       if (payload.status === "operational") {
         setRecovery(null);
@@ -383,7 +519,12 @@ export default function EnterpriseDashboardPage() {
       setActivePath(res.recommended_path);
       setComparisonResults(res.results);
       setPlantOeePct(res.plant_oee_pct);
-      await refreshFactoryOrdersHistory();
+      refreshInBackground();
+      const what =
+        payload.status === "operational"
+          ? `Machine ${machineId} is working again`
+          : `Waiting time on ${machineId} set to ${payload.queue_wait_hrs?.toFixed(1)} h`;
+      announce(`${what} — route re-planned`, before, summarizeRoute(res.results, res.recommended_path));
     } catch (err) {
       setError(String(err));
     } finally {
@@ -394,6 +535,7 @@ export default function EnterpriseDashboardPage() {
   const handleAskCopilot = async (q: string) => {
     const clean = q.trim();
     if (!clean || busy) return;
+    setBusyLabel("The AI assistant is thinking");
     const historyPayload = copilotMessages
       .filter((m) => !m.error)
       .slice(-6)
@@ -475,6 +617,7 @@ export default function EnterpriseDashboardPage() {
   };
 
   const handleReset = async () => {
+    setBusyLabel("Resetting the mill");
     setBusy(true);
     setError(null);
     setRecovery(null);
@@ -483,18 +626,31 @@ export default function EnterpriseDashboardPage() {
     setSelectedMachineId(null);
     try {
       await threadPathApi.resetFactory();
+      // Back to the starting demo order so the result matches what the user sees in the form.
+      setFabricType("Export Cotton");
+      setQuantityMeters(5000);
+      setDeadlineHours(42);
+      setMode("balanced");
+      setPeakTariff(false);
+      setPrompt("Route 5,000m export cotton fabric due in 42 hours with balanced cost and time.");
       const res = await threadPathApi.compareRoutes({
-        fabric_type: fabricType,
-        quantity_meters: quantityMeters,
-        deadline_hours: deadlineHours,
-        mode,
-        peak_tariff: peakTariff,
+        fabric_type: "Export Cotton",
+        quantity_meters: 5000,
+        deadline_hours: 42,
+        mode: "balanced",
+        peak_tariff: false,
+        persist: false,
       });
       setActivePath(res.recommended_path);
       setComparisonResults(res.results);
       setPlantOeePct(res.plant_oee_pct);
       setAgentOutput(null);
-      await refreshFactoryOrdersHistory();
+      refreshInBackground();
+      announce("Mill reset to the starting demo", null, summarizeRoute(res.results, res.recommended_path), {
+        extraLines: [
+          "All machines work again, waiting times are normal, and the form is back to 5,000 m of Export Cotton in 42 h.",
+        ],
+      });
     } catch (err) {
       setError(String(err));
     } finally {
@@ -512,6 +668,33 @@ export default function EnterpriseDashboardPage() {
 
   const selectedMachine: Machine | null =
     factory?.machines.find((m) => m.id === selectedMachineId) || null;
+
+  // "Working on ..." — the single order/batch that the route, report, algorithms and chat all use.
+  const activeOrder = orders.find((o) => o.id === activeOrderId) ?? null;
+  const activeScenario = scenarios.find((s) => s.id === activeScenarioId) ?? null;
+  const contextLabel = activeOrder
+    ? `${activeOrder.order_code} · ${activeOrder.client_name}`
+    : activeScenario
+    ? `Situation: ${activeScenario.title}`
+    : "Custom batch";
+  const contextDetail = `${fabricType} · ${quantityMeters.toLocaleString("en-US")} m · deadline ${deadlineHours} h`;
+
+  // Editing the planner form means "I'm now planning something custom", not the selected order.
+  const editsCustom =
+    <T,>(setter: (v: T) => void) =>
+    (v: T) => {
+      setter(v);
+      setActiveOrderId(null);
+      setActiveScenarioId(null);
+      setAgentOutput(null);
+    };
+
+  // Route drawn on the map: the picked algorithm's route (unless a breakdown recovery is showing).
+  const pickedResult =
+    !recovery && selectedAlgo !== "A*"
+      ? comparisonResults.find((r) => r.algorithm === selectedAlgo) ?? null
+      : null;
+  const mapPath = pickedResult ? (pickedResult.found ? pickedResult.path : []) : activePath;
 
   return (
     <div className="flex min-h-screen bg-[#FAF9F7] text-slate-900">
@@ -712,11 +895,45 @@ export default function EnterpriseDashboardPage() {
             </div>
           )}
 
+          {busy && activeTab !== "agents" && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="sticky top-2 z-40 overflow-hidden rounded-xl border border-orange-300 bg-white/95 shadow-lg backdrop-blur"
+            >
+              <div className="h-1 w-full overflow-hidden bg-orange-100">
+                <div className="h-full w-1/3 animate-[busyslide_1.1s_ease-in-out_infinite] rounded-full bg-[#C2410C]" />
+              </div>
+              <div className="flex items-center gap-2.5 px-3.5 py-2.5 text-sm font-semibold text-slate-800">
+                <span className="h-4 w-4 animate-spin rounded-full border-2 border-orange-200 border-t-[#C2410C]" />
+                {busyLabel}… please wait, the screen is not stuck.
+              </div>
+            </div>
+          )}
+
+          <ChangeNotice notice={notice} onDismiss={() => setNotice(null)} />
+
+          {activeTab !== "fleet" && (
+            <PlanContext
+              label={contextLabel}
+              detail={contextDetail}
+              isOrder={Boolean(activeOrder)}
+              onChange={() => {
+                setActiveTab("control");
+                setTimeout(
+                  () => document.getElementById("orders-section")?.scrollIntoView({ behavior: "smooth", block: "start" }),
+                  80
+                );
+              }}
+            />
+          )}
+
           {/* ───────── Factory Floor: one calm, top-to-bottom story ───────── */}
           {activeTab === "control" && (
             <>
               {factory && (
                 <StatusBanner
+                  algorithm={selectedAlgo}
                   results={comparisonResults}
                   recovery={recovery}
                   deadlineHours={deadlineHours}
@@ -728,6 +945,8 @@ export default function EnterpriseDashboardPage() {
               )}
 
               <RecoveryAlertCard recovery={recovery} />
+
+              <PlanReport report={agentOutput} contextLabel={`${contextLabel} · ${contextDetail}`} />
 
               {factory && (
                 <section className="space-y-3">
@@ -744,10 +963,17 @@ export default function EnterpriseDashboardPage() {
                     onTriggerBreakdown={triggerMachineRecovery}
                     onRestoreMachine={(id) => handleUpdateMachine(id, { status: "operational" })}
                   />
+                  {!recovery && (
+                    <AlgoPicker
+                      results={comparisonResults}
+                      selected={selectedAlgo}
+                      onSelect={setSelectedAlgo}
+                    />
+                  )}
                   <FactoryGraphMap
                     machines={factory.machines}
                     transfers={factory.transfers}
-                    activePath={activePath}
+                    activePath={mapPath}
                     previousPath={previousPath}
                     fabricType={fabricType}
                     selectedMachineId={selectedMachineId}
@@ -757,7 +983,7 @@ export default function EnterpriseDashboardPage() {
                 </section>
               )}
 
-              <section className="space-y-3">
+              <section id="orders-section" className="space-y-3 scroll-mt-4">
                 <StepHeading
                   step={2}
                   title="Pick an order"
@@ -775,7 +1001,7 @@ export default function EnterpriseDashboardPage() {
               </section>
 
               <section className="space-y-2.5">
-                <StepHeading step={3} title="Want to explore more?" hint="Optional tools — open only what you need." />
+                <StepHeading step={3} title="Want to explore more?" hint="Optional tools. After you press a button, a green box at the top tells you exactly what changed." />
                 <Disclosure
                   icon={<Layers className="h-4 w-4" />}
                   title="Try a ready-made situation"
@@ -801,11 +1027,11 @@ export default function EnterpriseDashboardPage() {
                     peakTariff={peakTariff}
                     prompt={prompt}
                     busy={busy}
-                    onChangeFabric={setFabricType}
-                    onChangeQuantity={setQuantityMeters}
-                    onChangeDeadline={setDeadlineHours}
-                    onChangeMode={setMode}
-                    onChangePeakTariff={setPeakTariff}
+                    onChangeFabric={editsCustom(setFabricType)}
+                    onChangeQuantity={editsCustom(setQuantityMeters)}
+                    onChangeDeadline={editsCustom(setDeadlineHours)}
+                    onChangeMode={editsCustom(setMode)}
+                    onChangePeakTariff={editsCustom(setPeakTariff)}
                     onChangePrompt={setPrompt}
                     onRunCompare={handleCompare}
                     onRunAgentPlan={handleAgentPlan}
@@ -845,56 +1071,17 @@ export default function EnterpriseDashboardPage() {
             <>
               <StepHeading
                 title="Ask the AI assistant"
-                hint="Ask in plain English — it checks the live factory before it answers."
+                hint="Ask in plain English. It checks your live factory first, and it changes the floor only when you press an action button."
               />
               <AgentBriefPanel
-                agentOutput={agentOutput}
                 agentStatus={agentStatus}
                 messages={copilotMessages}
-                history={history}
                 busy={busy}
                 onAskCopilot={handleAskCopilot}
                 onClearChat={() => setCopilotMessages([])}
                 onExecuteAction={handleCopilotAction}
                 onAgentStatusUpdated={setAgentStatus}
               />
-              <RecoveryAlertCard recovery={recovery} />
-              <Disclosure
-                icon={<Sparkles className="h-4 w-4" />}
-                title="Plan a custom order with AI"
-                hint="Describe an order and get a written plan"
-              >
-                <OrderPlannerPanel
-                  fabricType={fabricType}
-                  quantityMeters={quantityMeters}
-                  deadlineHours={deadlineHours}
-                  mode={mode}
-                  peakTariff={peakTariff}
-                  prompt={prompt}
-                  busy={busy}
-                  onChangeFabric={setFabricType}
-                  onChangeQuantity={setQuantityMeters}
-                  onChangeDeadline={setDeadlineHours}
-                  onChangeMode={setMode}
-                  onChangePeakTariff={setPeakTariff}
-                  onChangePrompt={setPrompt}
-                  onRunCompare={handleCompare}
-                  onRunAgentPlan={handleAgentPlan}
-                  onSimulateW2Breakdown={() => triggerMachineRecovery("W2")}
-                  onResetFactory={handleReset}
-                />
-              </Disclosure>
-              <Disclosure
-                icon={<Stethoscope className="h-4 w-4" />}
-                title="Machine health check"
-                hint="Which machines may cause trouble soon"
-              >
-                <PlantRiskRadar
-                  diagnostics={diagnostics}
-                  busy={busy}
-                  onSimulatePreemptiveBypass={triggerMachineRecovery}
-                />
-              </Disclosure>
             </>
           )}
 
@@ -938,3 +1125,4 @@ export default function EnterpriseDashboardPage() {
     </div>
   );
 }
+

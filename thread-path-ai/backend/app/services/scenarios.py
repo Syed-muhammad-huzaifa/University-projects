@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from sqlalchemy.orm import Session
 
-from app.db.seed import reset_factory, update_machine_telemetry_in_db
+from app.db.models import Machine
+from app.db.seed import reset_factory
+from app.services.factory_cache import invalidate as invalidate_factory_cache
 from app.schemas.api import ScenarioApplyOut, ScenarioOut
 from app.services.routing_service import compare_and_persist, get_factory_snapshot
 
@@ -68,10 +70,17 @@ def apply_scenario(db: Session, scenario_id: str) -> ScenarioApplyOut:
         raise KeyError(f"Unknown scenario_id: {scenario_id}")
 
     reset_factory(db)
+    # One transaction for every change (each separate commit would cost a slow network round trip).
     for machine_id in scenario.down_machines:
-        update_machine_telemetry_in_db(db, machine_id, status="down")
+        machine = db.get(Machine, machine_id)
+        if machine is not None:
+            machine.status = "down"
     for machine_id, queue_hrs in scenario.queue_overrides.items():
-        update_machine_telemetry_in_db(db, machine_id, queue_wait_hrs=queue_hrs)
+        machine = db.get(Machine, machine_id)
+        if machine is not None:
+            machine.queue_wait_hrs = max(0.0, float(queue_hrs))
+    db.commit()
+    invalidate_factory_cache()
 
     factory = get_factory_snapshot(db)
     comparison = compare_and_persist(
@@ -81,5 +90,6 @@ def apply_scenario(db: Session, scenario_id: str) -> ScenarioApplyOut:
         deadline_hours=scenario.deadline_hours,
         mode=scenario.mode,
         natural_prompt=scenario.prompt,
+        persist=False,  # trying a situation is a what-if, not a real order
     )
     return ScenarioApplyOut(scenario=scenario, factory=factory, comparison=comparison)

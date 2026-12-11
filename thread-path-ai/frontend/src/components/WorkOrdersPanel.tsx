@@ -1,6 +1,7 @@
-"use client";
+﻿"use client";
 
 import React, { useState } from "react";
+import { pkr } from "@/lib/money";
 import { AlertTriangle, CheckCircle2, ClipboardList, Plus, StepForward } from "lucide-react";
 import type { OptimizationMode, WorkOrderItem } from "@/lib/api";
 
@@ -213,7 +214,7 @@ export function WorkOrdersPanel({
                 </div>
                 <div className="shrink-0 whitespace-nowrap text-right font-mono text-[11px] font-semibold text-slate-800">
                   <div>{ord.total_time_hrs.toFixed(1)}h</div>
-                  <div className="text-[#C2410C]">${ord.total_cost_usd.toFixed(0)}</div>
+                  <div className="text-[#C2410C]">{pkr(ord.total_cost_usd)}</div>
                   <div className="text-[10px] text-slate-500">
                     {ord.total_energy_kwh.toFixed(0)} kWh
                   </div>
@@ -279,3 +280,4 @@ export function WorkOrdersPanel({
     </section>
   );
 }
+

@@ -1,6 +1,7 @@
-"use client";
+﻿"use client";
 
 import React from "react";
+import { pkr } from "@/lib/money";
 import { ShieldAlert } from "lucide-react";
 import type { RouteRecoverResponse } from "@/lib/api";
 
@@ -53,18 +54,19 @@ export function RecoveryAlertCard({ recovery }: RecoveryAlertCardProps) {
         <div className="rounded-lg border border-stone-200 bg-white p-3">
           <div className="font-medium text-slate-500">What it means</div>
           <div className="mt-1 font-semibold text-slate-900">
-            {recovered_result.total_time_hrs.toFixed(1)} h · ${Math.round(recovered_result.total_cost_usd)}
+            {recovered_result.total_time_hrs.toFixed(1)} h · {pkr(recovered_result.total_cost_usd)}
           </div>
           <div className="text-[11px] text-slate-600">
             {delta !== null && costDelta !== null
-              ? `${delta >= 0 ? "+" : "−"}${Math.abs(delta).toFixed(1)} h and ${costDelta >= 0 ? "+" : "−"}$${Math.abs(Math.round(costDelta))} vs before`
+              ? `${delta >= 0 ? "+" : "−"}${Math.abs(delta).toFixed(1)} h and ${pkr(costDelta, { signed: true })} vs before`
               : "Compared with the old route"}
           </div>
           <div className="mt-0.5 text-[11px] font-medium text-emerald-700">
-            Avoids about ${recovery.sla_penalty_avoided_usd.toFixed(0)} in late-delivery penalties
+            Avoids about {pkr(recovery.sla_penalty_avoided_usd)} in late-delivery penalties
           </div>
         </div>
       </div>
     </div>
   );
 }
+

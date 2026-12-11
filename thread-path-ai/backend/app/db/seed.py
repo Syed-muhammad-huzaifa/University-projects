@@ -7,6 +7,7 @@ from app.db.models import Machine, Transfer
 from app.engine.dataset import DEFAULT_MACHINE_BY_ID, DEFAULT_MACHINES, DEFAULT_TRANSFERS
 from app.engine.graph import FactoryGraph
 from app.engine.models import MachineNode, MachineStatus, OptimizationMode, TransferEdge
+from app.services.factory_cache import get_machines_and_transfers, invalidate as invalidate_factory_cache
 
 
 _SEEDED_VERIFIED = False
@@ -60,6 +61,7 @@ def reset_factory(db: Session) -> None:
             )
         )
     db.commit()
+    invalidate_factory_cache()
 
 
 def load_factory_graph(
@@ -71,8 +73,7 @@ def load_factory_graph(
 ) -> FactoryGraph:
     """Build a live FactoryGraph from current Neon PostgreSQL DB machine states."""
     ensure_seeded(db)
-    machine_rows = db.scalars(select(Machine)).all()
-    transfer_rows = db.scalars(select(Transfer)).all()
+    machine_rows, transfer_rows = get_machines_and_transfers(db)
 
     nodes = []
     for row in machine_rows:
@@ -134,5 +135,5 @@ def update_machine_telemetry_in_db(
     if queue_wait_hrs is not None:
         machine.queue_wait_hrs = max(0.0, float(queue_wait_hrs))
     db.commit()
-    db.refresh(machine)
+    invalidate_factory_cache()
     return machine

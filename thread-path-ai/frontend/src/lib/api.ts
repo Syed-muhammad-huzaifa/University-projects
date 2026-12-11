@@ -351,6 +351,8 @@ export const threadPathApi = {
     deadline_hours: number;
     mode: OptimizationMode;
     peak_tariff?: boolean;
+    /** false = just recalculate for the screen; nothing is saved to the history (faster). */
+    persist?: boolean;
   }) =>
     apiFetch<RouteCompareResponse>("/api/routes/compare", {
       method: "POST",

@@ -1,6 +1,7 @@
-"use client";
+﻿"use client";
 
 import React, { useState } from "react";
+import { pkr } from "@/lib/money";
 import { Activity, AlertTriangle, ArrowRight, ShieldAlert, ShieldCheck, Wrench } from "lucide-react";
 import type { PlantDiagnosticsResponse } from "@/lib/api";
 
@@ -156,8 +157,7 @@ export function PlantRiskRadar({
           </span>
           {diagnostics.preemptive_time_hrs !== null && diagnostics.preemptive_cost_usd !== null && (
             <span className="font-mono font-semibold text-emerald-700">
-              {diagnostics.preemptive_time_hrs.toFixed(2)}h · $
-              {diagnostics.preemptive_cost_usd.toFixed(2)}
+              {diagnostics.preemptive_time_hrs.toFixed(1)}h · {pkr(diagnostics.preemptive_cost_usd)}
             </span>
           )}
         </div>
@@ -165,3 +165,4 @@ export function PlantRiskRadar({
     </section>
   );
 }
+

@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import asyncio
 import json
@@ -31,6 +31,7 @@ from app.config import (
     get_settings,
     mask_secret,
 )
+from app.currency import pkr, pkr_payload, pkr_signed
 from app.db.models import RouteRun
 from app.engine.algorithms import astar_route
 from app.engine.graph import FactoryGraph
@@ -53,8 +54,28 @@ from app.services.routing_service import (
 
 logger = logging.getLogger(__name__)
 
-AGENT_TIMEOUT_SECS = 40.0
-AGENT_MAX_TURNS = 6
+AGENT_TIMEOUT_SECS = 40.0  # hard wall-clock budget for one agent run
+AGENT_MAX_TURNS = 6  # a tool loop can never run away
+LLM_MAX_RETRIES = 2  # the OpenAI client retries 429/5xx/network blips with exponential backoff
+AGENT_MAX_CONCURRENT = 3  # at most 3 LLM runs at once, so a burst can't exhaust the API quota
+ASK_CACHE_TTL_SECS = 45.0  # an identical question about an unchanged mill reuses the last answer
+
+_agent_slots = asyncio.Semaphore(AGENT_MAX_CONCURRENT)
+_ask_cache: dict[str, tuple[float, Any]] = {}
+
+
+def _ask_cache_get(key: str) -> Any | None:
+    hit = _ask_cache.get(key)
+    if hit and time.monotonic() - hit[0] < ASK_CACHE_TTL_SECS:
+        return hit[1]
+    _ask_cache.pop(key, None)
+    return None
+
+
+def _ask_cache_put(key: str, value: Any) -> None:
+    if len(_ask_cache) > 64:  # tiny bounded cache
+        _ask_cache.clear()
+    _ask_cache[key] = (time.monotonic(), value)
 
 
 def _classify_llm_failure(exc: BaseException) -> str:
@@ -77,11 +98,26 @@ def _classify_llm_failure(exc: BaseException) -> str:
 
 
 async def _run_agent(agent: Any, user_input: str, ctx: AgentContext) -> Any:
-    """Run one agent with a hard wall-clock budget and a bounded tool loop."""
-    return await asyncio.wait_for(
-        Runner.run(agent, user_input, context=ctx, max_turns=AGENT_MAX_TURNS),
-        timeout=AGENT_TIMEOUT_SECS,
-    )
+    """Run one agent: limited concurrency, hard timeout, bounded tool loop, and a timing log line."""
+    started = time.perf_counter()
+    outcome = "ok"
+    try:
+        async with _agent_slots:
+            return await asyncio.wait_for(
+                Runner.run(agent, user_input, context=ctx, max_turns=AGENT_MAX_TURNS),
+                timeout=AGENT_TIMEOUT_SECS,
+            )
+    except BaseException as exc:
+        outcome = type(exc).__name__
+        raise
+    finally:
+        logger.info(
+            "agent_run agent=%s outcome=%s latency_ms=%.0f tools=%s",
+            getattr(agent, "name", "?"),
+            outcome,
+            (time.perf_counter() - started) * 1000.0,
+            ",".join(ctx.tool_calls_used) or "-",
+        )
 
 GEMINI_OPENAI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 GROQ_OPENAI_BASE_URL = "https://api.groq.com/openai/v1"
@@ -131,6 +167,7 @@ def resolve_agent_model(settings: Settings | None = None) -> tuple[Any | None, s
             api_key=cfg.gemini_api_key.strip(),
             base_url=GEMINI_OPENAI_BASE_URL,
             timeout=25.0,
+            max_retries=LLM_MAX_RETRIES,
         )
         return OpenAIChatCompletionsModel(model=model_name, openai_client=client), f"gemini:{model_name}"
 
@@ -141,6 +178,7 @@ def resolve_agent_model(settings: Settings | None = None) -> tuple[Any | None, s
             api_key=cfg.groq_api_key.strip(),
             base_url=GROQ_OPENAI_BASE_URL,
             timeout=25.0,
+            max_retries=LLM_MAX_RETRIES,
         )
         return OpenAIChatCompletionsModel(model=model_name, openai_client=client), f"groq:{model_name}"
 
@@ -151,6 +189,7 @@ def resolve_agent_model(settings: Settings | None = None) -> tuple[Any | None, s
             api_key=cfg.openrouter_api_key.strip(),
             base_url=OPENROUTER_OPENAI_BASE_URL,
             timeout=25.0,
+            max_retries=LLM_MAX_RETRIES,
         )
         return OpenAIChatCompletionsModel(model=model_name, openai_client=client), f"openrouter:{model_name}"
 
@@ -161,6 +200,7 @@ def resolve_agent_model(settings: Settings | None = None) -> tuple[Any | None, s
             api_key=(cfg.llm_api_key.strip() or "local"),
             base_url=cfg.llm_base_url.strip(),
             timeout=25.0,
+            max_retries=LLM_MAX_RETRIES,
         )
         return OpenAIChatCompletionsModel(model=model_name, openai_client=client), f"custom:{model_name}"
 
@@ -204,6 +244,12 @@ async def probe_gemini_connection(api_key: str, model_name: str) -> tuple[bool, 
         return False, latency, msg
 
 
+MONEY_RULE = (
+    " All money is in Pakistani rupees (PKR). Data fields ending in _pkr are rupees: write them like "
+    "'Rs 363,440'. Never use dollars or the $ sign."
+)
+
+
 def _build_agents(model: Any) -> tuple[Agent[AgentContext], Agent[AgentContext], Agent[AgentContext]]:
     planner_agent = Agent[AgentContext](
         name="Planner Agent",
@@ -213,6 +259,7 @@ def _build_agents(model: Any) -> tuple[Agent[AgentContext], Agent[AgentContext],
             "Always call `inspect_factory_status` and `compare_routing_algorithms` using the order's "
             "quantity_meters, deadline_hours, and mode. Never invent machine IDs, times, or costs. "
             "Return a concise JSON-free summary of the optimal A* route and how BFS/DFS/UCS compared."
+            + MONEY_RULE
         ),
         tools=[inspect_factory_status, compare_routing_algorithms],
     )
@@ -225,6 +272,7 @@ def _build_agents(model: Any) -> tuple[Agent[AgentContext], Agent[AgentContext],
             "When a machine breaks down, immediately call `trigger_breakdown_recovery` with the "
             "failed_machine_id, quantity_meters, deadline_hours, and mode. Never invent metrics. "
             "Summarize the failed machine, the recovered A* route, and the time/cost impact."
+            + MONEY_RULE
         ),
         tools=[inspect_factory_status, trigger_breakdown_recovery],
     )
@@ -238,6 +286,7 @@ def _build_agents(model: Any) -> tuple[Agent[AgentContext], Agent[AgentContext],
             "supervisor report covering: (1) Chosen route, (2) Total time & cost vs. deadline, "
             "(3) Why A* outperformed or differed from BFS/DFS/UCS (or recovery delta & delay avoided). "
             "Cite ONLY numbers present in the input."
+            + MONEY_RULE
         ),
     )
     return planner_agent, recovery_agent, explainer_agent
@@ -256,17 +305,17 @@ def _deterministic_plan_brief(
     status = "within" if total_time <= deadline else "over"
     lines = [
         f"**Chosen Optimal Route (A*):** {' -> '.join(path)}",
-        f"**Schedule & Cost:** {total_time:.2f} hrs ({status} {deadline:.0f}h deadline) | Total Cost: ${total_cost:.2f}",
+        f"**Schedule & Cost:** {total_time:.2f} hrs ({status} {deadline:.0f}h deadline) | Total Cost: {pkr(total_cost)}",
     ]
     if astar and ucs:
         lines.append(
-            f"**Search Efficiency:** A* matched UCS optimal cost (${ucs.total_cost_usd:.2f}) "
+            f"**Search Efficiency:** A* matched UCS optimal cost ({pkr(ucs.total_cost_usd)}) "
             f"while expanding {astar.nodes_expanded} node(s) vs UCS's {ucs.nodes_expanded} in {astar.execution_time_ms:.3f} ms."
         )
     if bfs and bfs.found:
         lines.append(
             f"**BFS Comparison:** BFS picked fewest hops ({' -> '.join(bfs.path)}, {bfs.hops} transfers) "
-            f"at ${bfs.total_cost_usd:.2f} (+${bfs.total_cost_usd - total_cost:.2f} vs A*)."
+            f"at {pkr(bfs.total_cost_usd)} (+{pkr(bfs.total_cost_usd - total_cost)} vs A*)."
         )
     return "\n".join(lines)
 
@@ -284,13 +333,13 @@ def _deterministic_recovery_brief(
 ) -> str:
     delta_str = ""
     if time_delta is not None and cost_delta is not None:
-        delta_str = f" (Time delta: {time_delta:+.2f} hrs, Cost delta: {cost_delta:+.2f} USD)"
+        delta_str = f" (Time delta: {time_delta:+.2f} hrs, Cost delta: {pkr_signed(cost_delta)})"
     return "\n".join(
         [
             f"**Breakdown Alert:** Machine `{failed_id}` marked DOWN and removed from the production graph.",
             f"**Previous Route:** {' -> '.join(prev_path)}",
             f"**Recovered A* Route:** {' -> '.join(new_path)}",
-            f"**New Estimate:** {total_time:.2f} hrs | ${total_cost:.2f}{delta_str}",
+            f"**New Estimate:** {total_time:.2f} hrs | {pkr(total_cost)}{delta_str}",
             f"**Impact:** Recomputed in {recovery_ms:.3f} ms, avoiding ~{delay_avoided:.1f} hrs of manual rerouting delay.",
         ]
     )
@@ -648,6 +697,7 @@ async def run_advisor_workflow(
                 "If greeted, greet warmly, cite the plant pulse and suggest 2-3 things you can do. "
                 "Format: short Markdown bullets with bold labels (e.g. **Optimal Route:** ...). "
                 "Keep answers under ~150 words unless asked for detail."
+                + MONEY_RULE
             ),
             tools=[inspect_factory_status, compare_routing_algorithms, scan_plant_bottlenecks],
         )
@@ -719,14 +769,23 @@ async def run_advisor_workflow(
                 "sla_penalty_avoided_usd": round(MANUAL_REROUTE_BASELINE_HRS * SLA_PENALTY_USD_PER_HR, 2),
                 "note": "Simulation only — the machine is NOT actually marked down.",
             }
+        # Same question + same chat + same mill state => same answer. Reuse it for a short time
+        # instead of paying for (and waiting on) another LLM call.
+        cache_key = json.dumps(
+            [question.strip().lower(), history_block, model_label, grounding], sort_keys=True, default=str
+        )
+        cached = _ask_cache_get(cache_key)
+        if cached is not None:
+            logger.info("agent_run agent=advisor outcome=cache_hit")
+            return cached.model_copy(update={"latency_ms": round((time.perf_counter() - started) * 1000.0, 1)})
         try:
             res = await _run_agent(
                 advisor_agent,
-                f"{history_block}Supervisor message: {question}\n\nGROUNDING:\n{json.dumps(grounding)}",
+                f"{history_block}Supervisor message: {question}\n\nGROUNDING:\n{json.dumps(pkr_payload(grounding))}",
                 ctx,
             )
             latency = round((time.perf_counter() - started) * 1000.0, 1)
-            return AgentAskOut(
+            answer_out = AgentAskOut(
                 agent_mode="openai-agents-sdk",
                 model_used=model_label,
                 answer=str(res.final_output),
@@ -739,6 +798,8 @@ async def run_advisor_workflow(
                 suggested_actions=suggested_actions,
                 diagnostics=diagnostics,
             )
+            _ask_cache_put(cache_key, answer_out)
+            return answer_out
         except Exception as exc:  # noqa: BLE001
             fallback_reason = _classify_llm_failure(exc)
             logger.warning("Advisor fell back to deterministic: %s (%s)", fallback_reason, exc)
@@ -754,7 +815,7 @@ async def run_advisor_workflow(
             [
                 "**Hello! ThreadPath AI Supervisor Copilot is online.**",
                 f"- **Live Mill Pulse:** {diagnostics.operational_count}/{total_units} units operational · **{diagnostics.plant_oee_pct:.1f}% OEE** · Risk Score **{diagnostics.risk_score}/100** ({diagnostics.risk_level.upper()}).",
-                f"- **Active Order ({fabric_type} · {quantity_meters:,.0f}m):** Best A* route is `{' -> '.join(astar.path)}` in **{astar.total_time_hrs:.2f} hrs** (`${astar.total_cost_usd:.2f}`).",
+                f"- **Active Order ({fabric_type} · {quantity_meters:,.0f}m):** Best A* route is `{' -> '.join(astar.path)}` in **{astar.total_time_hrs:.2f} hrs** (`{pkr(astar.total_cost_usd)}`).",
                 f"- **Priority Watch:** {alert_count} active item(s) — top flag: *{top_alert}*.",
                 "- **Ask me next:** Try asking to compare A* vs BFS/UCS/DFS, simulate a `W2` breakdown, or connect your Gemini API key above for full natural-language reasoning.",
             ]
@@ -770,8 +831,8 @@ async def run_advisor_workflow(
                 [
                     f"**What-If Fault Simulation: Machine {fault_id} Offline**",
                     f"- **Recovered A* Bypass:** `{' -> '.join(sim_bypass[0])}`",
-                    f"- **Schedule & Cost Impact:** **{sim_bypass[1]:.2f} hrs** ({delta_t:+.2f}h vs nominal, {sla_status} {deadline_hours:.0f}h cutoff) | **${sim_bypass[2]:.2f}** ({delta_c:+.2f} USD).",
-                    f"- **SLA Protection:** Avoids ~{MANUAL_REROUTE_BASELINE_HRS:.1f}h manual floor downtime and **${MANUAL_REROUTE_BASELINE_HRS * SLA_PENALTY_USD_PER_HR:,.0f}** late-shipment penalty.",
+                    f"- **Schedule & Cost Impact:** **{sim_bypass[1]:.2f} hrs** ({delta_t:+.2f}h vs nominal, {sla_status} {deadline_hours:.0f}h cutoff) | **{pkr(sim_bypass[2])}** ({pkr_signed(delta_c)}).",
+                    f"- **SLA Protection:** Avoids ~{MANUAL_REROUTE_BASELINE_HRS:.1f}h manual floor downtime and **{pkr(MANUAL_REROUTE_BASELINE_HRS * SLA_PENALTY_USD_PER_HR)}** late-shipment penalty.",
                     f"- **Next Step:** Click **Simulate {fault_id} Breakdown Live** below to trigger persistence on the Factory Map.",
                 ]
             )
@@ -790,11 +851,11 @@ async def run_advisor_workflow(
             if res is None:
                 continue
             comp_lines.append(
-                f"- **{res.algorithm}:** `{' -> '.join(res.path)}` — **{res.total_time_hrs:.2f} hrs** | **${res.total_cost_usd:.2f}** | {res.nodes_expanded} nodes | {res.hops} hops"
+                f"- **{res.algorithm}:** `{' -> '.join(res.path)}` — **{res.total_time_hrs:.2f} hrs** | **{pkr(res.total_cost_usd)}** | {res.nodes_expanded} nodes | {res.hops} hops"
             )
         if ucs and bfs:
             comp_lines.append(
-                f"- **Why A* Wins:** Matches UCS optimal cost (`${ucs.total_cost_usd:.2f}`) while checking **{ucs.nodes_expanded - astar.nodes_expanded} fewer nodes**, and saves **${bfs.total_cost_usd - astar.total_cost_usd:.2f}** over BFS shortest-hop routing."
+                f"- **Why A* Wins:** Matches UCS optimal cost (`{pkr(ucs.total_cost_usd)}`) while checking **{ucs.nodes_expanded - astar.nodes_expanded} fewer nodes**, and saves **{pkr(bfs.total_cost_usd - astar.total_cost_usd)}** over BFS shortest-hop routing."
             )
         answer = "\n".join(comp_lines)
     else:
@@ -805,7 +866,7 @@ async def run_advisor_workflow(
         bypass_note = (
             f"Pre-emptive A* bypass around `{diagnostics.preemptive_bypass_machine}`: "
             f"`{' -> '.join(diagnostics.preemptive_bypass_path)}` "
-            f"({diagnostics.preemptive_time_hrs:.2f}h, ${diagnostics.preemptive_cost_usd:.2f})."
+            f"({diagnostics.preemptive_time_hrs:.2f}h, {pkr(diagnostics.preemptive_cost_usd)})."
             if diagnostics.preemptive_bypass_path
             and diagnostics.preemptive_time_hrs is not None
             and diagnostics.preemptive_cost_usd is not None
@@ -814,14 +875,14 @@ async def run_advisor_workflow(
         comp_note = ""
         if ucs and bfs and astar.found:
             comp_note = (
-                f"A* matched UCS optimal cost (${ucs.total_cost_usd:.2f}) in "
+                f"A* matched UCS optimal cost ({pkr(ucs.total_cost_usd)}) in "
                 f"**{astar.nodes_expanded} nodes** vs UCS's {ucs.nodes_expanded}, "
-                f"while BFS shortest-hop route (`{' -> '.join(bfs.path)}`) costs ${bfs.total_cost_usd:.2f}."
+                f"while BFS shortest-hop route (`{' -> '.join(bfs.path)}`) costs {pkr(bfs.total_cost_usd)}."
             )
         answer = "\n".join(
             [
                 f"**Supervisor Copilot Assessment ({fabric_type} · {quantity_meters:,.0f}m)**",
-                f"- **Optimal A* Route:** `{' -> '.join(astar.path)}` (**{astar.total_time_hrs:.2f} hrs** | **${astar.total_cost_usd:.2f}** | OEE **{diagnostics.plant_oee_pct:.1f}%**)",
+                f"- **Optimal A* Route:** `{' -> '.join(astar.path)}` (**{astar.total_time_hrs:.2f} hrs** | **{pkr(astar.total_cost_usd)}** | OEE **{diagnostics.plant_oee_pct:.1f}%**)",
                 *(["- **Algorithm Proof:** " + comp_note] if comp_note else []),
                 *alert_lines,
                 *(["- **Recommended Action:** " + bypass_note] if bypass_note else []),
@@ -841,3 +902,4 @@ async def run_advisor_workflow(
         diagnostics=diagnostics,
         fallback_reason=fallback_reason,
     )
+
