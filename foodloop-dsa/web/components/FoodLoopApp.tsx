@@ -40,6 +40,24 @@ export function FoodLoopApp({ initialData, currentUser }: Props) {
     return () => clearTimeout(t);
   }, [toast]);
 
+  // Pick up changes made by other people (new requests, dispatches, reservations)
+  // without a manual reload: refresh every 8 seconds while the tab is visible.
+  useEffect(() => {
+    if (busy) return;
+    const timer = setInterval(async () => {
+      if (document.hidden) return;
+      try {
+        const res = await fetch("/api/foodloop");
+        if (!res.ok) return;
+        const json = (await res.json()) as FoodLoopSnapshot;
+        if (json.foods) setData(json);
+      } catch {
+        // The next refresh will try again
+      }
+    }, 8000);
+    return () => clearInterval(timer);
+  }, [busy]);
+
   const runAction = useCallback(
     async (action: string, payload?: Record<string, string | number>) => {
       setBusy(true);
@@ -147,6 +165,8 @@ export function FoodLoopApp({ initialData, currentUser }: Props) {
             <PartnerPortalView
               foods={data.foods}
               orders={data.orders || []}
+              organizations={data.organizations}
+              pendingRequests={data.pendingRequestsQueue}
               defaultStore={currentUser.organizationName}
               defaultArea={currentUser.area}
               busy={busy}

@@ -19,8 +19,10 @@ export const ACTION_ROLES = {
   "add-food": ["partner"],
   "mark-order": ["customer", "partner", "ngo"],
   "add-request": ["ngo"],
-  // Giving unsold boxes to shelters is done by the shelter.
-  "match-next": ["ngo"],
+  // A store can send the most urgent unsold box to the shelter that asked first.
+  "match-next": ["partner", "ngo"],
+  // Sending every unsold box at once is a shelter-side action.
+
   "match-round": ["ngo"],
   // Demo controls (clock and sample data): shelters only.
   "advance-time": ["ngo"],

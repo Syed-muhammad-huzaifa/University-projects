@@ -25,8 +25,8 @@ export function filterForUser(snap: FoodLoopSnapshot, user: AuthUser): FoodLoopS
 
   let orders = snap.orders;
   if (user.role === "partner") {
-    // A store sees only its own shoppers' orders (plus shelter dispatches), never other stores' codes.
-    orders = orders.filter((o) => o.orgId > 0 || own.has(o.foodId));
+    // A store sees only orders (and shelter dispatches) of its own boxes.
+    orders = orders.filter((o) => own.has(o.foodId));
   } else if (user.role === "customer") {
     orders = orders.filter((o) => o.ownerId === user.id);
   } else if (user.role === "ngo") {
