@@ -27,7 +27,8 @@ export function OrdersView({
   const orgMap = new Map(organizations.map((o) => [o.orgId, o]));
 
   const activeOrders = orders.filter((o) => o.status === "Assigned");
-  const pastOrders = [...orders].filter((o) => o.status !== "Assigned").reverse();
+  // Only the 8 most recent finished orders are listed, so the page stays short.
+  const pastOrders = [...orders].filter((o) => o.status !== "Assigned").reverse().slice(0, 8);
 
   return (
     <div className="space-y-6">
