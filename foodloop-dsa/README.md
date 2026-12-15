@@ -8,6 +8,7 @@ BS Computer Science (3rd Semester) — Data Structures & Algorithms (DSA) Projec
 | 1 | Aseem Raheem | CSC-25F-059 |
 | 2 | Shuja Shamim | CSC-25F-074 |
 | 3 | Syed Muhammad Huzaifa | CSC-25F-075 |
+| 4 | Abdullah Qureshi | CSC-25F-045 |
 
 ## Architecture
 1. **Manual C++ DSA Core (`cpp-engine/`)** — Zero STL containers (`std::priority_queue`, `std::queue`, `std::list`, `std::vector`, `std::sort` are NOT used for the data structures):
@@ -37,22 +38,20 @@ BS Computer Science (3rd Semester) — Data Structures & Algorithms (DSA) Projec
 - CSV files are saved atomically (temp file + rename); a corrupted row is reported with file + line number and is never overwritten with sample data.
 - The Next.js API runs one engine call at a time (no lost updates), checks the user's role for every action, and only returns the data that role may see (shoppers only get their own orders).
 
-## Build & Run
+## Build & Run (works on any laptop)
 
-### 1. Build & test the C++ engine (no `make` needed)
+Needs only **Node.js 20+**. The C++ engine `.exe` is already built (static, no extra DLLs).
+If it is ever missing, `npm run dev` builds it automatically when `g++` is installed.
+
 ```powershell
 cd web
 npm install
-npm run engine:test     # builds cli + bridge + tests, then runs the 8 C++ test suites
-```
-(Or by hand: `g++ -std=c++17 -O2 -Iinclude src/core/*.cpp src/main_bridge.cpp -o bin/foodloop_bridge.exe` inside `cpp-engine`.)
-
-### 2. Run the web app
-```powershell
-cd web
 npm run dev
 ```
-Open `http://localhost:3000`. In production set `AUTH_SECRET` (see `.env.example`).
+Open `http://localhost:3000` and press one of the **demo account** buttons (Shopper / Store / Shelter).
 
-### 3. Optional PostgreSQL sync
-Put `DATABASE_URL="postgresql://..."` in `web/.env.local` and restart. Tables are created automatically.
+- **No database needed.** Without `web/.env.local` everything is saved in `data/` (CSV files + `users.json`).
+- **Optional PostgreSQL:** put `DATABASE_URL="postgresql://..."` in `web/.env.local` and restart. Tables are created automatically.
+- **Reset the demo data:** sign in as the Shelter demo account and press *Reset demo data* in the Shelters tab.
+- **Run the C++ tests:** `npm run engine:test` (8 test suites).
+- In production set `AUTH_SECRET` (see `web/.env.example`).

@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { getCategoryStyle } from "@/lib/categoryTheme";
 import type { FoodRecord } from "@/lib/types";
-import { Clock, MapPin, Minus, Plus, ShoppingBag, X } from "lucide-react";
+import { MapPin, Minus, Plus, ShoppingBag, X } from "lucide-react";
 
 interface Props {
   food: FoodRecord;
@@ -27,7 +27,6 @@ export function ReserveModal({
 }: Props) {
   const [buyerName, setBuyerName] = useState(defaultBuyerName);
   const [portions, setPortions] = useState(1);
-  const [note, setNote] = useState("");
 
   const style = getCategoryStyle(food.category);
   const maxPortions = Math.max(1, food.quantity);
@@ -35,8 +34,8 @@ export function ReserveModal({
   const totalSavings = Math.max(0, (food.originalPrice - food.discountedPrice) * portions);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-xs">
-      <div className="w-full max-w-md overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/45 p-4 backdrop-blur-xs sm:items-center">
+      <div className="my-auto w-full max-w-md overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl">
         <div
           className={`flex items-start justify-between gap-3 bg-gradient-to-r ${style.stripBg} px-6 py-5`}
         >
@@ -93,7 +92,7 @@ export function ReserveModal({
             </div>
           </div>
 
-          <div className="mt-3 grid grid-cols-3 gap-2 rounded-2xl border border-slate-200 bg-white p-3 text-center text-xs">
+          <div className="mt-3 grid grid-cols-2 gap-2 rounded-2xl border border-slate-200 bg-white p-3 text-center text-xs">
             <div>
               <div className="text-slate-500">You pay</div>
               <div className="mt-0.5 text-base font-extrabold text-[#07261d]">
@@ -106,20 +105,13 @@ export function ReserveModal({
                 PKR {Math.round(totalSavings).toLocaleString()}
               </div>
             </div>
-            <div>
-              <div className="text-slate-500">Time left</div>
-              <div className="mt-0.5 flex items-center justify-center gap-1 text-sm font-bold text-slate-800">
-                <Clock className="h-3.5 w-3.5 text-amber-600" />
-                {food.expiryHoursLeft.toFixed(1)}h
-              </div>
-            </div>
           </div>
 
           <form
             className="mt-4 space-y-3"
             onSubmit={async (e) => {
               e.preventDefault();
-              await onConfirm(food.foodId, buyerName.trim(), portions, note.trim());
+              await onConfirm(food.foodId, buyerName.trim(), portions, "");
             }}
           >
             <div>
@@ -135,18 +127,6 @@ export function ReserveModal({
                 className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-900 outline-none focus:border-emerald-600 focus:bg-white"
               />
             </div>
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
-                Note for the store (optional)
-              </label>
-              <input
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                placeholder="e.g. I will come in 20 minutes"
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-900 outline-none focus:border-emerald-600 focus:bg-white"
-              />
-            </div>
-
             <div className="flex items-center justify-end gap-2 pt-2">
               <button
                 type="button"

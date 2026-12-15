@@ -1,5 +1,5 @@
 CXX := g++
-CXXFLAGS := -std=c++17 -Wall -Wextra -O2 -Iinclude
+CXXFLAGS := -std=c++17 -Wall -Wextra -O2 -Iinclude $(if $(filter Windows_NT,$(OS)),-static,)
 
 CORE_SRCS := src/core/ScoringEngine.cpp src/core/FoodLoopSystem.cpp
 HEADERS := $(wildcard include/*/*.hpp)

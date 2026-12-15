@@ -3,26 +3,51 @@ import { getSessionUser, type AuthUser } from "@/lib/auth";
 import { runCppBridge } from "@/lib/cppBridge";
 import { getDbStatus } from "@/lib/dbSync";
 import { canPerform, isMutatingAction, type EngineAction } from "@/lib/permissions";
-import type { FoodLoopSnapshot } from "@/lib/types";
+import type { FoodLoopSnapshot, FoodRecord } from "@/lib/types";
 
 export const runtime = "nodejs";
 
 type Payload = Record<string, unknown>;
 
+function sameName(a: string, b: string) {
+  return a.trim().toLowerCase() === b.trim().toLowerCase();
+}
+
 /** Each user only receives the data their role needs (no one else's pickup codes). */
 function filterForUser(snap: FoodLoopSnapshot, user: AuthUser): FoodLoopSnapshot {
-  if (user.role === "customer") {
-    return {
-      ...snap,
-      orders: snap.orders.filter((o) => o.ownerId === user.id),
-      deliveryHistoryList: [],
-      foods: snap.foods.map((f) => ({ ...f, buyerName: "", pickupCode: "" })),
-    };
+  const own =
+    user.role === "partner"
+      ? new Set(
+          snap.foods.filter((f) => sameName(f.donor, user.organizationName)).map((f) => f.foodId)
+        )
+      : new Set<number>();
+  // Buyer names and pickup codes are visible only to the store that owns the box.
+  const hide = (f: FoodRecord): FoodRecord =>
+    own.has(f.foodId) ? f : { ...f, buyerName: "", pickupCode: "" };
+
+  // Search and sort results carry food records too, so they get the same treatment.
+  let actionResult = snap.actionResult;
+  if (actionResult && "records" in actionResult) {
+    actionResult = { ...actionResult, records: actionResult.records.map(hide) };
   }
-  if (user.role === "ngo") {
-    return { ...snap, orders: snap.orders.filter((o) => o.orgId > 0) };
+
+  let orders = snap.orders;
+  if (user.role === "partner") {
+    // A store sees only its own shoppers' orders (plus shelter dispatches), never other stores' codes.
+    orders = orders.filter((o) => o.orgId > 0 || own.has(o.foodId));
+  } else if (user.role === "customer") {
+    orders = orders.filter((o) => o.ownerId === user.id);
+  } else if (user.role === "ngo") {
+    orders = orders.filter((o) => o.orgId > 0);
   }
-  return snap;
+
+  return {
+    ...snap,
+    actionResult,
+    orders,
+    foods: snap.foods.map(hide),
+    deliveryHistoryList: [],
+  };
 }
 
 async function reply(snap: FoodLoopSnapshot, user: AuthUser, status = 200) {
@@ -72,7 +97,9 @@ export async function POST(req: NextRequest) {
   try {
     // Needed to check who owns an order before changing it.
     let before: FoodLoopSnapshot | null = null;
-    if (action === "mark-order") before = await runCppBridge(["--action", "snapshot"]);
+    if (action === "mark-order" || action === "add-request") {
+      before = await runCppBridge(["--action", "snapshot"]);
+    }
 
     const args: string[] = ["--action", action];
     switch (action) {
@@ -108,23 +135,28 @@ export async function POST(req: NextRequest) {
         }
         if (user.role === "partner") {
           const food = before?.foods.find((f) => f.foodId === order.foodId);
-          if (order.orgId > 0 || food?.donor.toLowerCase() !== user.organizationName.toLowerCase()) {
+          if (order.orgId > 0 || !food || !sameName(food.donor, user.organizationName)) {
             return fail(403, "This order belongs to another store.");
           }
         }
-        if (user.role === "ngo" && order.orgId <= 0) return fail(403, "Only shelter dispatches can be updated here.");
+        if (user.role === "ngo") {
+          const org = before?.organizations.find((o) => sameName(o.name, user.organizationName));
+          if (order.orgId <= 0 || !org || order.orgId !== org.orgId) {
+            return fail(403, "This dispatch belongs to another shelter.");
+          }
+        }
         args.push("--order-id", String(order.orderId), "--outcome", outcome, "--notes", str(p.notes, 200));
         break;
       }
-      case "mark-delivery":
-        args.push("--food-id", String(num(p.foodId)), "--outcome", p.outcome === "failed" ? "failed" : "delivered", "--notes", str(p.notes, 200));
+      case "add-request": {
+        // A shelter can only ask for food in its own name.
+        const org = before?.organizations.find((o) => sameName(o.name, user.organizationName));
+        if (!org) return fail(403, "Your shelter is not registered.");
+        const qty = num(p.quantityNeeded);
+        if (qty < 1 || qty > 500) return fail(400, "Quantity must be 1-500.");
+        args.push("--org-id", String(org.orgId), "--category", str(p.categoryNeeded, 40) || "Any", "--quantity", String(qty));
         break;
-      case "add-org":
-        args.push("--name", str(p.name, 80), "--demand", String(num(p.demandLevel, 50)), "--distance", String(num(p.distanceKm, 5)), "--area", str(p.area, 40) || "Central");
-        break;
-      case "add-request":
-        args.push("--org-id", String(num(p.orgId)), "--category", str(p.categoryNeeded, 40) || "Any", "--quantity", String(num(p.quantityNeeded)));
-        break;
+      }
       case "advance-time": {
         const hours = num(p.hours, 1);
         if (hours <= 0 || hours > 72) return fail(400, "Hours must be between 0 and 72.");
@@ -138,10 +170,10 @@ export async function POST(req: NextRequest) {
         args.push("--field", str(p.field, 20) || "priority");
         break;
       default:
-        break; // snapshot, match-next, match-round, load-sample, reset
+        break; // snapshot, match-next, match-round, load-sample
     }
 
-    const snapshot = await runCppBridge(action === "sync-db" ? ["--action", "snapshot"] : args);
+    const snapshot = await runCppBridge(args);
     return await reply(snapshot, user, snapshot.ok ? 200 : 400);
   } catch (err) {
     return fail(500, err instanceof Error ? err.message : "Engine error");

@@ -29,11 +29,9 @@ export function FoodLoopApp({ initialData, currentUser }: Props) {
   const [data, setData] = useState<FoodLoopSnapshot>(initialData);
   const [activeTab, setActiveTab] = useState<AppTab>(initialTab);
   const [buyerName, setBuyerName] = useState(currentUser.name);
-  const [buyerArea, setBuyerArea] = useState(currentUser.area || "Clifton");
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<{ ok: boolean; text: string } | null>(null);
   const [reserveTarget, setReserveTarget] = useState<FoodRecord | null>(null);
-  const [sortedOverride, setSortedOverride] = useState<FoodRecord[] | null>(null);
 
   // Messages disappear on their own after a few seconds
   useEffect(() => {
@@ -58,12 +56,7 @@ export function FoodLoopApp({ initialData, currentUser }: Props) {
         const json = (await res.json()) as FoodLoopSnapshot;
         if (json.foods) setData(json);
 
-        if (json.actionResult && "records" in json.actionResult) {
-          setSortedOverride(json.actionResult.records);
-        } else {
-          setSortedOverride(null);
-          setToast({ ok: json.ok, text: json.message });
-        }
+        setToast({ ok: json.ok, text: json.message });
       } catch (err) {
         setToast({
           ok: false,
@@ -100,7 +93,6 @@ export function FoodLoopApp({ initialData, currentUser }: Props) {
         }}
         activePassesCount={activePassesCount}
         currentUser={currentUser}
-        wasteReport={data.wasteReport}
         onLogout={handleLogout}
       />
 
@@ -134,17 +126,8 @@ export function FoodLoopApp({ initialData, currentUser }: Props) {
           {activeTab === "marketplace" && (
             <MarketplaceView
               foods={data.foods}
-              wasteReport={data.wasteReport}
-              buyerArea={buyerArea}
-              onAreaChange={(area) => setBuyerArea(area)}
               busy={busy}
               onReserveClick={(food) => setReserveTarget(food)}
-              onSortRequest={(field) => runAction("sort", { field })}
-              onSearchRequest={(query) =>
-                runAction("search-linear", { field: "name", query })
-              }
-              sortedOverride={sortedOverride}
-              onClearOverride={() => setSortedOverride(null)}
             />
           )}
 
@@ -153,7 +136,6 @@ export function FoodLoopApp({ initialData, currentUser }: Props) {
               foods={data.foods}
               orders={data.orders || []}
               organizations={data.organizations}
-              history={data.deliveryHistoryList}
               busy={busy}
               onMarkOrder={(orderId, outcome, notes) =>
                 runAction("mark-order", { orderId, outcome, notes: notes || "" })
@@ -165,10 +147,7 @@ export function FoodLoopApp({ initialData, currentUser }: Props) {
             <PartnerPortalView
               foods={data.foods}
               orders={data.orders || []}
-              wasteReport={data.wasteReport}
-              defaultStore={
-                currentUser.role === "partner" ? currentUser.organizationName : "All"
-              }
+              defaultStore={currentUser.organizationName}
               defaultArea={currentUser.area}
               busy={busy}
               onRunAction={runAction}
@@ -182,8 +161,7 @@ export function FoodLoopApp({ initialData, currentUser }: Props) {
               orders={data.orders || []}
               pendingRequests={data.pendingRequestsQueue}
               wasteReport={data.wasteReport}
-              simulationHour={data.simulationHour}
-              isNgo={currentUser.role === "ngo"}
+              orgName={currentUser.organizationName}
               busy={busy}
               onRunAction={runAction}
             />

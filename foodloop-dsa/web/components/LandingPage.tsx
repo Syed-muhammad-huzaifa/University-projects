@@ -3,11 +3,9 @@ import type { AuthUser } from "@/lib/auth";
 import type { FoodRecord, WasteReport } from "@/lib/types";
 import { Leaf } from "lucide-react";
 import { HeroSection } from "./landing/HeroSection";
-import { Marquee } from "./landing/Marquee";
 import { HowItWorks } from "./landing/HowItWorks";
 import { FeaturedDealsSection } from "./landing/FeaturedDealsSection";
 import { ForEveryone } from "./landing/ForEveryone";
-import { SavingsCalculator } from "./landing/SavingsCalculator";
 import { ImpactBanner } from "./landing/ImpactBanner";
 
 interface Props {
@@ -60,11 +58,9 @@ export function LandingPage({ user, featuredDeals, wasteReport }: Props) {
 
       <main id="main">
         <HeroSection user={user} totalBoxesLive={totalBoxesLive} deal={featuredDeals[0]} />
-        <Marquee deals={featuredDeals} />
         <HowItWorks />
         <FeaturedDealsSection user={user} deals={featuredDeals} />
         <ForEveryone />
-        <SavingsCalculator />
         <ImpactBanner wasteReport={wasteReport} />
       </main>
 
@@ -73,7 +69,7 @@ export function LandingPage({ user, featuredDeals, wasteReport }: Props) {
           <div className="flex items-center gap-2 font-bold text-white">
             <Leaf className="h-4 w-4 text-[#c8f560]" /> FoodLoop
           </div>
-          <div>Data Structures &amp; Algorithms semester project · Aseem Raheem, Shuja Shamim, Syed Muhammad Huzaifa</div>
+          <div>Data Structures semester project · Shuja Shamim (CSC-25F-074), Syed Muhammad Huzaifa (CSC-25F-075), Aseem Raheem (CSC-25F-059), Abdullah Qureshi (CSC-25F-045)</div>
         </div>
       </footer>
     </div>

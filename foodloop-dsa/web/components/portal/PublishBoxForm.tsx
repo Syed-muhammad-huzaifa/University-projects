@@ -1,27 +1,22 @@
 "use client";
 
 import { useState } from "react";
-import { NEIGHBORHOODS } from "@/lib/geo";
 import { CheckCircle2, PlusCircle, TrendingDown } from "lucide-react";
 
 interface Props {
-  defaultStore?: string;
   defaultArea?: string;
   busy: boolean;
   onPublish: (payload: Record<string, string | number>) => Promise<void>;
 }
 
-export function PublishBoxForm({ defaultStore, defaultArea, busy, onPublish }: Props) {
+export function PublishBoxForm({ defaultArea, busy, onPublish }: Props) {
   const [name, setName] = useState("");
   const [category, setCategory] = useState("Cooked Meals");
   const [quantity, setQuantity] = useState("6");
   const [originalPrice, setOriginalPrice] = useState("1200");
   const [discountedPrice, setDiscountedPrice] = useState("350");
   const [expiryHoursLeft, setExpiryHoursLeft] = useState("2.5");
-  const [donor, setDonor] = useState(
-    defaultStore && defaultStore !== "All" ? defaultStore : ""
-  );
-  const [area, setArea] = useState(defaultArea || "Clifton");
+  const area = defaultArea || "Clifton";
 
   const orig = Number(originalPrice) || 0;
   const disc = Number(discountedPrice) || 0;
@@ -33,7 +28,7 @@ export function PublishBoxForm({ defaultStore, defaultArea, busy, onPublish }: P
       <div className="flex items-center justify-between gap-2">
         <h3 className="flex items-center gap-2 text-base font-extrabold text-slate-900">
           <PlusCircle className="h-5 w-5 text-emerald-600" />
-          Add a surplus box
+          Add a box
         </h3>
         <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-700 ring-1 ring-emerald-200">
           <TrendingDown className="h-3 w-3" />
@@ -58,7 +53,6 @@ export function PublishBoxForm({ defaultStore, defaultArea, busy, onPublish }: P
             originalPrice: Number(originalPrice),
             discountedPrice: Number(discountedPrice),
             expiryHoursLeft: Number(expiryHoursLeft),
-            donor,
             area,
           });
           setName("");
@@ -71,26 +65,10 @@ export function PublishBoxForm({ defaultStore, defaultArea, busy, onPublish }: P
           placeholder="Box name, e.g. Croissant & Muffin Box"
           className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-900 outline-none focus:border-emerald-600 focus:bg-white sm:col-span-2"
         />
-        <input
-          required
-          value={donor}
-          onChange={(e) => setDonor(e.target.value)}
-          placeholder="Store name"
-          className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-900 outline-none focus:border-emerald-600 focus:bg-white"
-        />
-        <select
-          value={area}
-          onChange={(e) => setArea(e.target.value)}
-          className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-900"
-        >
-          {NEIGHBORHOODS.map((a) => (
-            <option key={a}>{a}</option>
-          ))}
-        </select>
         <select
           value={category}
           onChange={(e) => setCategory(e.target.value)}
-          className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-900"
+          className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-900 sm:col-span-2"
         >
           <option>Cooked Meals</option>
           <option>Bakery</option>

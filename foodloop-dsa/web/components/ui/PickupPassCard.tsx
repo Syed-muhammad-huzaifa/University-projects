@@ -24,7 +24,6 @@ export function PickupPassCard({
 }: Props) {
   const [copied, setCopied] = useState(false);
   const isNgo = order.orgId > 0;
-  const saved = Math.max(0, order.totalOriginalPrice - order.totalPaidPrice);
 
   return (
     <div className="overflow-hidden rounded-[28px] bg-[#07261d] text-white shadow-lg shadow-emerald-950/15">
@@ -83,12 +82,12 @@ export function PickupPassCard({
           </div>
           <div>
             <div className="text-[11px] text-slate-400">
-              {isNgo ? "Value" : "Total / Saved"}
+              {isNgo ? "Value" : "You paid"}
             </div>
             <div className="font-bold text-[#07261d]">
               {isNgo
                 ? "Free"
-                : `PKR ${Math.round(order.totalPaidPrice)} (-${Math.round(saved)})`}
+                : `PKR ${Math.round(order.totalPaidPrice).toLocaleString()}`}
             </div>
           </div>
         </div>

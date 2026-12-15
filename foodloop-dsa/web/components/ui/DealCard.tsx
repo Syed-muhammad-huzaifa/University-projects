@@ -3,13 +3,10 @@
 import Link from "next/link";
 import { getCategoryStyle } from "@/lib/categoryTheme";
 import type { FoodRecord } from "@/lib/types";
-import { Clock, Heart, MapPin } from "lucide-react";
+import { Clock, MapPin } from "lucide-react";
 
 interface Props {
   food: FoodRecord;
-  distanceKm?: number;
-  isFavorite?: boolean;
-  onToggleFavorite?: (donor: string) => void;
   onReserve?: (food: FoodRecord) => void;
   reserveHref?: string;
   busy?: boolean;
@@ -18,9 +15,6 @@ interface Props {
 /** One surplus box: photo on top, details below. */
 export function DealCard({
   food,
-  distanceKm,
-  isFavorite = false,
-  onToggleFavorite,
   onReserve,
   reserveHref,
   busy = false,
@@ -51,18 +45,6 @@ export function DealCard({
           <Clock className="h-3 w-3" />
           {food.expiryHoursLeft.toFixed(1)}h left
         </span>
-        {onToggleFavorite && (
-          <button
-            type="button"
-            onClick={() => onToggleFavorite(food.donor)}
-            aria-label="Add to favourites"
-            className={`absolute right-3 top-3 rounded-full p-2 transition ${
-              isFavorite ? "bg-white text-rose-500" : "bg-white/80 text-slate-600 hover:text-rose-500"
-            }`}
-          >
-            <Heart className={`h-4 w-4 ${isFavorite ? "fill-current" : ""}`} />
-          </button>
-        )}
       </div>
 
       <div className="flex flex-1 flex-col gap-3 p-5">
@@ -72,7 +54,6 @@ export function DealCard({
             <MapPin className="h-3 w-3 shrink-0 text-emerald-600" />
             <span className="truncate">
               {food.donor} · {food.area}
-              {distanceKm !== undefined ? ` · ${distanceKm} km` : ""}
             </span>
           </p>
         </div>

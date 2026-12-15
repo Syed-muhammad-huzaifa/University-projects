@@ -3,8 +3,11 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "predev": "node scripts/build-engine.mjs --if-missing",
     "dev": "next dev",
+    "prebuild": "node scripts/build-engine.mjs --if-missing",
     "build": "next build",
+    "prestart": "node scripts/build-engine.mjs --if-missing",
     "start": "next start",
     "lint": "eslint",
     "engine:build": "node scripts/build-engine.mjs",

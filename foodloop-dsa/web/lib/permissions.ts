@@ -18,16 +18,13 @@ export const ACTION_ROLES = {
   "claim-food": ["customer"],
   "add-food": ["partner"],
   "mark-order": ["customer", "partner", "ngo"],
-  "add-org": ["ngo"],
   "add-request": ["ngo"],
-  "match-next": ["partner", "ngo"],
-  "match-round": ["partner", "ngo"],
-  "mark-delivery": ["partner", "ngo"],
-  // Demo / simulation controls: staff only, never shoppers.
-  "advance-time": ["partner", "ngo"],
-  "load-sample": ["partner", "ngo"],
-  reset: ["ngo"],
-  "sync-db": ["partner", "ngo"],
+  // Giving unsold boxes to shelters is done by the shelter.
+  "match-next": ["ngo"],
+  "match-round": ["ngo"],
+  // Demo controls (clock and sample data): shelters only.
+  "advance-time": ["ngo"],
+  "load-sample": ["ngo"],
 } as const satisfies Record<string, readonly UserRole[]>;
 
 export type ReadAction = (typeof READ_ACTIONS)[number];

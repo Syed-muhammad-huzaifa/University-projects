@@ -1,8 +1,8 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import type { FoodRecord, OrderRecord, WasteReport } from "@/lib/types";
-import { HeartHandshake, PlusCircle, Store, Ticket } from "lucide-react";
+import { useState } from "react";
+import type { FoodRecord, OrderRecord } from "@/lib/types";
+import { Package, PlusCircle, Store, Ticket } from "lucide-react";
 import { MetricCard } from "@/components/ui/MetricCard";
 import { PublishBoxForm } from "./portal/PublishBoxForm";
 import { CounterQueuePanel } from "./portal/CounterQueuePanel";
@@ -10,7 +10,6 @@ import { CounterQueuePanel } from "./portal/CounterQueuePanel";
 interface Props {
   foods: FoodRecord[];
   orders: OrderRecord[];
-  wasteReport: WasteReport;
   defaultStore?: string;
   defaultArea?: string;
   busy: boolean;
@@ -20,44 +19,27 @@ interface Props {
 export function PartnerPortalView({
   foods,
   orders,
-  wasteReport,
   defaultStore,
   defaultArea,
   busy,
   onRunAction,
 }: Props) {
-  const [selectedStore, setSelectedStore] = useState(defaultStore || "All");
-  const [panel, setPanel] = useState<"counter" | "publish">("counter");
-
-  const stores = useMemo(() => {
-    const set = new Set(foods.map((f) => f.donor).filter(Boolean));
-    return ["All", ...Array.from(set)];
-  }, [foods]);
+  const store = defaultStore || "";
+  const [panel, setPanel] = useState<"counter" | "boxes" | "publish">("boxes");
 
   const foodMap = new Map(foods.map((f) => [f.foodId, f]));
 
-  const storeFoods = foods.filter(
-    (f) => selectedStore === "All" || f.donor === selectedStore
+  const isOwn = (foodId: number) =>
+    foodMap.get(foodId)?.donor.toLowerCase() === store.toLowerCase();
+  const storeFoods = foods.filter((f) => f.donor.toLowerCase() === store.toLowerCase());
+  const counterQueue = orders.filter(
+    (o) => o.status === "Assigned" && o.orgId <= 0 && isOwn(o.foodId)
   );
-  const counterQueue = orders.filter((o) => {
-    if (o.status !== "Assigned" || o.orgId > 0) return false;
-    if (selectedStore === "All") return true;
-    return foodMap.get(o.foodId)?.donor === selectedStore;
-  });
 
-  const storeRevenue =
-    selectedStore === "All"
-      ? wasteReport.totalRescuedRevenue
-      : orders.reduce((sum, o) => {
-          if (o.status !== "Delivered" || o.orgId > 0) return sum;
-          if (foodMap.get(o.foodId)?.donor !== selectedStore) return sum;
-          return sum + o.totalPaidPrice;
-        }, 0);
-  const totalSystemBoxes = foods.reduce(
-    (sum, f) =>
-      f.status === "Pending" || f.status === "Failed" ? sum + f.quantity : sum,
-    0
-  );
+  const storeRevenue = orders.reduce((sum, o) => {
+    if (o.status !== "Delivered" || o.orgId > 0 || !isOwn(o.foodId)) return sum;
+    return sum + o.totalPaidPrice;
+  }, 0);
   const storeBoxesLive = storeFoods.reduce(
     (sum, f) =>
       f.status === "Pending" || f.status === "Failed" ? sum + f.quantity : sum,
@@ -66,50 +48,23 @@ export function PartnerPortalView({
 
   return (
     <div className="space-y-6">
-      {/* Clean Header & Quick Actions */}
+      
       <section className="flex flex-wrap items-center justify-between gap-4 rounded-[28px] bg-white p-5 shadow-sm">
         <div className="flex items-center gap-3">
           <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-amber-50 text-amber-700">
             <Store className="h-5 w-5" />
           </div>
           <div>
-            <h2 className="text-lg font-extrabold text-[#07261d]">My Store</h2>
+            <h2 className="text-lg font-extrabold text-[#07261d]">{store || "My Store"}</h2>
             <p className="text-xs text-slate-500">
-              Add new boxes and hand over reserved orders.
+              Add boxes. Hand them over when shoppers arrive.
             </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            value={selectedStore}
-            onChange={(e) => setSelectedStore(e.target.value)}
-            className="rounded-full bg-slate-100 px-4 py-2 text-xs font-bold text-slate-700"
-          >
-            {stores.map((s) => (
-              <option key={s} value={s}>
-                {s === "All" ? "All stores" : s}
-              </option>
-            ))}
-          </select>
-
-          <button
-            disabled={busy || totalSystemBoxes === 0}
-            onClick={() => onRunAction("match-next")}
-            title={
-              totalSystemBoxes === 0
-                ? "No boxes to send"
-                : "Send the most urgent unsold box to a nearby shelter"
-            }
-            className="inline-flex items-center gap-1.5 rounded-full bg-purple-600 px-4 py-2 text-xs font-bold text-white transition hover:bg-purple-500 disabled:cursor-not-allowed disabled:opacity-45"
-          >
-            <HeartHandshake className="h-3.5 w-3.5" />
-            Send urgent boxes to shelters
-          </button>
-        </div>
       </section>
 
-      {/* 3 Simple Metrics */}
+      
       <section className="grid gap-4 sm:grid-cols-3">
         <MetricCard
           label="Money earned"
@@ -120,8 +75,20 @@ export function PartnerPortalView({
         <MetricCard label="Waiting for pickup" value={counterQueue.length} highlight="amber" />
       </section>
 
-      {/* Focused Single-Panel Switcher */}
-      <div className="inline-flex rounded-full bg-white p-1.5 shadow-sm">
+      
+      <div className="inline-flex flex-wrap rounded-full bg-white p-1.5 shadow-sm">
+        <button
+          type="button"
+          onClick={() => setPanel("boxes")}
+          className={`inline-flex items-center gap-1.5 rounded-full px-5 py-2 text-xs font-bold transition ${
+            panel === "boxes"
+              ? "bg-[#07261d] text-white"
+              : "text-slate-600 hover:text-slate-900"
+          }`}
+        >
+          <Package className="h-3.5 w-3.5" />
+          My boxes
+        </button>
         <button
           type="button"
           onClick={() => setPanel("counter")}
@@ -148,7 +115,44 @@ export function PartnerPortalView({
         </button>
       </div>
 
-      {panel === "counter" ? (
+      {panel === "boxes" ? (
+        <section className="rounded-[28px] bg-white p-6 shadow-sm">
+          <h3 className="text-lg font-extrabold text-[#07261d]">My boxes</h3>
+          {storeFoods.length === 0 ? (
+            <div className="mt-4 rounded-2xl border border-dashed border-slate-200 p-10 text-center text-sm text-slate-500">
+              No boxes yet. Use &quot;Add a box&quot; to publish one.
+            </div>
+          ) : (
+            <div className="mt-4 overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead>
+                  <tr className="border-b border-slate-100 text-xs uppercase text-slate-500">
+                    <th className="py-2 pr-4">Box</th>
+                    <th className="py-2 pr-4">Left</th>
+                    <th className="py-2 pr-4">Price</th>
+                    <th className="py-2 pr-4">Time left</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {[...storeFoods]
+                    .sort((a, b) => a.expiryHoursLeft - b.expiryHoursLeft)
+                    .map((f) => (
+                      <tr key={f.foodId} className="border-b border-slate-50">
+                        <td className="py-3 pr-4 font-bold text-[#07261d]">
+                          {f.name}
+                          <div className="text-xs font-normal text-slate-500">{f.category}</div>
+                        </td>
+                        <td className="py-3 pr-4">{f.quantity}</td>
+                        <td className="py-3 pr-4">PKR {Math.round(f.discountedPrice)}</td>
+                        <td className="py-3 pr-4">{f.expiryHoursLeft.toFixed(1)} h</td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      ) : panel === "counter" ? (
         <CounterQueuePanel
           queue={counterQueue}
           foodMap={foodMap}
@@ -159,12 +163,11 @@ export function PartnerPortalView({
         />
       ) : (
         <PublishBoxForm
-          defaultStore={defaultStore}
           defaultArea={defaultArea}
           busy={busy}
           onPublish={async (payload) => {
             await onRunAction("add-food", payload);
-            setPanel("counter");
+            setPanel("boxes");
           }}
         />
       )}

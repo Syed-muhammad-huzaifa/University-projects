@@ -8,7 +8,6 @@ export function ImpactBanner({ wasteReport }: { wasteReport: WasteReport }) {
   const stats = [
     { v: wasteReport.totalServingsDelivered, s: "", label: "meals rescued" },
     { v: Math.round(wasteReport.totalCustomerSavings), p: "Rs ", label: "saved by shoppers" },
-    { v: Math.round(wasteReport.totalServingsDelivered * 2.5), s: " kg", label: "CO₂ not released" },
     { v: Math.round(wasteReport.rescueRatePercent), s: "%", label: "of food rescued" },
   ];
   return (
@@ -21,7 +20,7 @@ export function ImpactBanner({ wasteReport }: { wasteReport: WasteReport }) {
             Every box is a meal that <span className="text-[#c8f560]">didn&apos;t hit the bin.</span>
           </h2>
         </Reveal>
-        <div className="mt-14 grid grid-cols-2 gap-x-6 gap-y-10 lg:grid-cols-4">
+        <div className="mt-14 grid grid-cols-1 gap-x-6 gap-y-10 sm:grid-cols-3">
           {stats.map((s) => (
             <div key={s.label} className="border-t border-white/15 pt-5">
               <div className="text-4xl font-black text-white sm:text-5xl">

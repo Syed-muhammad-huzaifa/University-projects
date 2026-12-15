@@ -1,0 +1,7 @@
+﻿node_modules/
+.next/
+*.tsbuildinfo
+web/.env*
+!web/.env.example
+.DS_Store
+

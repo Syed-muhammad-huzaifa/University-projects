@@ -1,7 +1,6 @@
 "use client";
 
 import type { AuthUser } from "@/lib/auth";
-import type { WasteReport } from "@/lib/types";
 import {
   HeartHandshake,
   LogOut,
@@ -10,7 +9,6 @@ import {
   Ticket,
 } from "lucide-react";
 import { BrandLogo } from "./BrandLogo";
-import { ImpactRing } from "./ImpactRing";
 
 export type AppTab = "marketplace" | "orders" | "partner" | "welfare";
 
@@ -19,7 +17,6 @@ interface Props {
   onSelectTab: (tab: AppTab) => void;
   activePassesCount: number;
   currentUser: AuthUser;
-  wasteReport: WasteReport;
   onLogout: () => void;
 }
 
@@ -30,10 +27,10 @@ const NAV_ITEMS: Array<{
   hint: string;
   icon: typeof ShoppingBag;
 }> = [
-  { id: "marketplace", roles: ["customer"], label: "Browse Deals", hint: "Find a box near you", icon: ShoppingBag },
+  { id: "marketplace", roles: ["customer"], label: "Browse Deals", hint: "Find a box", icon: ShoppingBag },
   { id: "orders", roles: ["customer"], label: "My Orders", hint: "Pickup codes", icon: Ticket },
   { id: "partner", roles: ["partner"], label: "My Store", hint: "Add boxes, hand over orders", icon: Store },
-  { id: "welfare", roles: ["partner", "ngo"], label: "Shelters", hint: "Requests and dispatch", icon: HeartHandshake },
+  { id: "welfare", roles: ["ngo"], label: "My Shelter", hint: "Request and receive food", icon: HeartHandshake },
 ];
 
 export function SidebarNav({
@@ -41,7 +38,6 @@ export function SidebarNav({
   onSelectTab,
   activePassesCount,
   currentUser,
-  wasteReport,
   onLogout,
 }: Props) {
   const roleLabel =
@@ -125,18 +121,7 @@ export function SidebarNav({
         </nav>
       </div>
 
-      {/* Bottom Impact Ring + Sign Out (Desktop) */}
       <div className="hidden space-y-3 lg:block">
-        <div className="flex items-center gap-3 rounded-2xl bg-[#07261d] p-3.5 text-white">
-          <ImpactRing percent={wasteReport.rescueRatePercent} size={52} strokeWidth={5} />
-          <div className="min-w-0 text-xs">
-            <div className="font-bold text-emerald-300">Food rescued</div>
-            <div className="mt-0.5 text-[11px] text-emerald-100/80 tabular-nums">
-              {wasteReport.totalServingsDelivered} meals saved
-            </div>
-          </div>
-        </div>
-
         <button
           type="button"
           onClick={onLogout}

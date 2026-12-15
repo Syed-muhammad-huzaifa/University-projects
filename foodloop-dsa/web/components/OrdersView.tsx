@@ -1,8 +1,6 @@
 "use client";
 
-import { useState } from "react";
 import type {
-  DeliveryHistoryEntry,
   FoodRecord,
   OrderRecord,
   OrganizationRecord,
@@ -14,7 +12,6 @@ interface Props {
   foods: FoodRecord[];
   orders: OrderRecord[];
   organizations: OrganizationRecord[];
-  history: DeliveryHistoryEntry[];
   busy: boolean;
   onMarkOrder: (orderId: number, outcome: "delivered" | "failed", notes?: string) => Promise<void>;
 }
@@ -23,11 +20,9 @@ export function OrdersView({
   foods,
   orders,
   organizations,
-  history,
   busy,
   onMarkOrder,
 }: Props) {
-  const [logTab, setLogTab] = useState<"completed" | "activity">("completed");
   const foodMap = new Map(foods.map((f) => [f.foodId, f]));
   const orgMap = new Map(organizations.map((o) => [o.orgId, o]));
 
@@ -73,39 +68,11 @@ export function OrdersView({
         )}
       </section>
 
-      {/* Single Clean History Panel with Toggle */}
       <section className="rounded-[28px] bg-white p-6 shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h3 className="text-base font-extrabold text-slate-900">Past orders</h3>
-          <div className="inline-flex rounded-full bg-slate-100 p-1 text-xs font-bold">
-            <button
-              type="button"
-              onClick={() => setLogTab("completed")}
-              className={`rounded-full px-3.5 py-1.5 transition ${
-                logTab === "completed"
-                  ? "bg-[#07261d] text-white"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
-            >
-              Orders ({pastOrders.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setLogTab("activity")}
-              className={`rounded-full px-3.5 py-1.5 transition ${
-                logTab === "activity"
-                  ? "bg-[#07261d] text-white"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
-            >
-              Activity ({history.length})
-            </button>
-          </div>
-        </div>
+        <h3 className="text-base font-extrabold text-slate-900">Past orders</h3>
 
         <div className="mt-4 space-y-2.5">
-          {logTab === "completed" ? (
-            pastOrders.length === 0 ? (
+          {pastOrders.length === 0 ? (
               <div className="rounded-2xl bg-[#f8f9f6] p-8 text-center text-xs text-slate-500">
                 Collected and cancelled orders will show here.
               </div>
@@ -152,28 +119,6 @@ export function OrdersView({
                   </div>
                 );
               })
-            )
-          ) : history.length === 0 ? (
-            <div className="rounded-2xl bg-[#f8f9f6] p-8 text-center text-xs text-slate-500">
-              Activity will show here.
-            </div>
-          ) : (
-            [...history].reverse().map((h) => (
-              <div
-                key={h.historyId}
-                className="flex items-start justify-between gap-3 rounded-2xl bg-[#f8f9f6] px-4 py-3 text-xs"
-              >
-                <div>
-                  <div className="font-bold text-slate-900">
-                    {foodMap.get(h.foodId)?.name || `Listing #${h.foodId}`}
-                  </div>
-                  <p className="mt-0.5 text-slate-600">{h.notes}</p>
-                </div>
-                <span className="shrink-0 font-mono text-[11px] text-slate-400">
-                  +{h.timestampHour.toFixed(1)}h
-                </span>
-              </div>
-            ))
           )}
         </div>
       </section>

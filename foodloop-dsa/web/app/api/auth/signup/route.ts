@@ -21,6 +21,24 @@ export async function POST(req: NextRequest) {
     const role: UserRole =
       body.role === "partner" || body.role === "ngo" ? body.role : "customer";
 
+    // A new store or shelter cannot take the name of one that already exists.
+    if (role !== "customer") {
+      const wanted = (body.organizationName || "").trim().toLowerCase();
+      const snap = await runCppBridge(["--action", "snapshot"]).catch(() => null);
+      const taken =
+        wanted &&
+        snap &&
+        (role === "partner"
+          ? snap.foods.some((f) => f.donor.trim().toLowerCase() === wanted)
+          : snap.organizations.some((o) => o.name.trim().toLowerCase() === wanted));
+      if (taken) {
+        return NextResponse.json(
+          { ok: false, message: "That name is already registered. Please use a different name." },
+          { status: 400 }
+        );
+      }
+    }
+
     const result = await registerUser({
       name: body.name || "",
       email: body.email || "",

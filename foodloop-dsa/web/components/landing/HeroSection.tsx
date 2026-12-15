@@ -66,8 +66,7 @@ export function HeroSection({ user, totalBoxesLive, deal }: Props) {
           <dl className="mt-12 flex flex-wrap gap-x-10 gap-y-4 text-sm">
             {[
               ["Up to 70%", "cheaper than menu"],
-              ["Rs 0", "delivery fee"],
-              ["2 min", "to reserve"],
+              ["Pickup code", "no delivery needed"],
             ].map(([a, b]) => (
               <div key={a}>
                 <dt className="text-2xl font-black text-white">{a}</dt>
@@ -83,7 +82,6 @@ export function HeroSection({ user, totalBoxesLive, deal }: Props) {
             <div className="flex items-center gap-2 text-xs font-bold">
               <HeartHandshake className="h-4 w-4 text-purple-600" /> Unsold boxes → shelters
             </div>
-            <div className="mt-0.5 text-[11px] text-slate-500">3 kitchens nearby</div>
           </div>
           <div className="animate-float absolute -right-6 bottom-28 z-20 hidden rounded-2xl bg-[#c8f560] px-4 py-3 text-[#07261d] shadow-2xl lg:block" style={{ ["--r" as string]: "5deg" }}>
             <div className="text-2xl font-black leading-none">-{off}%</div>
@@ -125,7 +123,6 @@ export function HeroSection({ user, totalBoxesLive, deal }: Props) {
               </div>
             </div>
           </div>
-          {!deal && <p className="mt-3 text-center text-[11px] text-emerald-100/40">Sample deal shown</p>}
         </div>
       </div>
     </section>
